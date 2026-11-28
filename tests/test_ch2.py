@@ -12,7 +12,7 @@ T('nothing is uploaded in this section', not re.search(r'fetch\(|XMLHttpRequest|
 T('innerHTML is only ever given the fixed icon strings', all(m.startswith('ICON[') for m in re.findall(r'innerHTML\s*=\s*([^;]+);', att)) and 'innerHTML' in att)
 T('file names are written with textContent', 'el("span", "cxa-n", it.name)' in att and 'el("b", "", it.name)' in att)
 sub = chat[chat.index('function submit('):chat.index('function fit(')]
-T('chat.js sends the files with the message and clears the chips when it sends', 'replyFn || placeholder)(text, fl)' in sub and 'window.sxChat.clearFiles()' in sub)
+T('chat.js sends the files with the message and clears the chips when it sends', 'replyFn || placeholder)(text, fl, onChunk)' in sub and 'window.sxChat.clearFiles()' in sub)
 T('chat.js lets an attachment alone enable Send', 'input.value.trim() || files().length' in chat)
 T('chat.js shows the attachment names in your bubble with textContent', 'fa.textContent = fl.map' in chat)
 T('New chat clears the chips', 'function reset() { if (window.sxChat && window.sxChat.clearFiles)' in chat)

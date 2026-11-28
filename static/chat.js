@@ -109,16 +109,17 @@
     if (window.sxChat && window.sxChat.clearFiles) window.sxChat.clearFiles();          /* CH2: the chips leave the box when the message goes */
     refresh();
     add("me", text, fl); BUSY = true; refresh();
-    var wait = thinking();
-    Promise.resolve().then(function () { return (replyFn || placeholder)(text, fl); })
-      .then(function (ans) { wait.remove(); add("bot", ans || "I have no answer for that yet."); },
-            function (e) { wait.remove(); add("bot", (e && e.message) || "Something went wrong. Try again in a moment."); })
+    var wait = thinking(), live = null;          /* CH3: a reply may stream: onChunk(piece) grows ONE bubble as the words arrive */
+    var onChunk = function (piece) { if (!live) { wait.remove(); live = add("bot", ""); } live.querySelector(".cx-t").textContent += piece; toBottom(); };
+    Promise.resolve().then(function () { return (replyFn || placeholder)(text, fl, onChunk); })
+      .then(function (ans) { if (live) return; wait.remove(); add("bot", ans || "I have no answer for that yet."); },
+            function (e) { var msg = (e && e.message) || "Something went wrong. Try again in a moment."; if (live) { live.querySelector(".cx-t").textContent += "\n\n" + msg; return; } wait.remove(); add("bot", msg); })
       .then(function () { BUSY = false; refresh(); });
   }
   function fit() { input.style.height = "auto"; input.style.height = Math.min(180, input.scrollHeight) + "px"; }
   function files() { return (window.sxChat && window.sxChat.files) || []; }          /* CH2 */
   function refresh() { send.disabled = BUSY || !(input.value.trim() || files().length); }
-  function reset() { if (window.sxChat && window.sxChat.clearFiles) window.sxChat.clearFiles(); list.innerHTML = ""; list.hidden = true; empty.hidden = false; top.hidden = true; input.value = ""; fit(); refresh(); }
+  function reset() { if (window.sxChat && window.sxChat.clearFiles) window.sxChat.clearFiles(); if (window.sxChat && window.sxChat.onReset) window.sxChat.onReset(); list.innerHTML = ""; list.hidden = true; empty.hidden = false; top.hidden = true; input.value = ""; fit(); refresh(); }
 
   input.addEventListener("input", function () { fit(); refresh(); });
   input.addEventListener("keydown", function (e) {

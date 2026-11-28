@@ -1,11 +1,12 @@
 import os, re, time, json, hmac, threading, functools
-from flask import Flask, request, jsonify, send_from_directory, Response, redirect
+from flask import Flask, request, jsonify, send_from_directory, Response, redirect, stream_with_context
 from . import automode
 from . import store as st, botstate, notifart, bars, brain, risk, sbauth, news, stats, accounts, push, links, assist, learn, payments as pay, adminpass as ap, strategy_info as si, reason as rsn, regime as rgm, feed, alerts, brokers as bk, deriv, livestats, limits, journal, bridge, pnlcard, tradeview, pnlreset, connwhy, activity
 
 app = Flask(__name__, static_folder='../static', static_url_path='/static'); app.json.compact = True
 from . import screenread
-st.init(); st.nolimits_once(); assist.init(); screenread.init()
+from . import chatmodel          # CH3: the chat brain
+st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init()
 try:          # one-time cleanup: the old "Trade on" limit is gone, so forget its saved choice and the "paused" note it left on each broker
     st.x("DELETE FROM kv WHERE k LIKE 'trade_on:%'")
     for _r in st.q("SELECT k,v FROM kv WHERE k LIKE 'why:%'") or []:
@@ -588,7 +589,7 @@ def admin_set(u):
             try: v = float(j[k])
             except (TypeError, ValueError): return jsonify(error='%s must be a number' % k), 400
             if not lo <= v <= hi: return jsonify(error='%s must be between %g and %g' % (k, lo, hi)), 400
-    for k in ('btc_sunday_bounce', 'btc_short_pullback', 'orb_session', 'screen_on', 'no_open_cap', 'manual_close'):          # BTC 6B switches: 0 or 1 only, checked before anything is saved
+    for k in ('btc_sunday_bounce', 'btc_short_pullback', 'orb_session', 'screen_on', 'chat_on', 'no_open_cap', 'manual_close'):          # BTC 6B switches: 0 or 1 only, checked before anything is saved
         if k in j and str(j[k]) not in ('0', '1'): return jsonify(error='%s must be 0 or 1' % k), 400
     for k, v in j.items():
         if k in st.DEFAULTS and k != 'plans': st.put(k, v)          # plans have their own checked route (/api/admin/plans)
@@ -679,6 +680,21 @@ def screen_read(u):
     if (request.content_length or 0) > screenread.MAX_BODY: return jsonify(error='That picture is too big. Send one under about 600 KB.'), 413
     j = _j(); code, out = screenread.handle(u['uid'], str(j.get('context') or 'trade'), bool(u['active']), j.get('image'))
     return jsonify(out), code
+
+@app.get('/api/chat/status')
+@need(verified=True)
+def chat_status(u):
+    """CH3: is the chat on, may this person use it, how many messages are left today. Never shows a key."""
+    return jsonify(chatmodel.status(u['uid'], bool(u['active'])))
+
+@app.post('/api/chat')
+@need(verified=True)
+def chat_send(u):
+    """CH3: the typed conversation in, the answer streamed back as server-sent events ({t} pieces, then {done}). Paid plans only, daily cap, nothing stored but a count."""
+    if (request.content_length or 0) > chatmodel.MAX_BODY: return jsonify(error='That message is too long.'), 413
+    code, out = chatmodel.prepare(u['uid'], bool(u['active']), _j())
+    if code != 200: return jsonify(error=out), code
+    return Response(stream_with_context(chatmodel.sse(out)), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
 
 @app.get('/api/course')
 @need(verified=True)

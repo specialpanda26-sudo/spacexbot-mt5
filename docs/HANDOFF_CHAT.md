@@ -32,7 +32,7 @@ Read this file first, then docs/HANDOFF.md "STATUS BOARD Nov 23" for the older r
 ## STATUS (update after every section)
 - CH1 DONE  chat page shell, composer, chips (owner-only)
 - CH2 DONE  composer + "+" menu (PDF, image, photo, text file, Share screen) + removable chips + long paste becomes transcript.txt chip (tap to preview or remove). Plan: NEW file static/chat_attach.js that plugs into window.sxChat.tools; do not rewrite chat.js; add its script tag after chat.js in index.html; tests/test_ch2.py. Files stay in the page until CH3/CH6 send them.
-- CH3 TODO  /api/chat with streaming, paid only, daily limits, backend/chatmodel.py reusing visionmodel PROVIDERS and keys; the page streams into the message list through setReply
+- CH3 DONE  POST /api/chat (streams server-sent events), GET /api/chat/status, backend/chatmodel.py (reuses visionmodel PROVIDERS and keys), static/chat_net.js (streams into one bubble), setting chat_on (default 0), tests/test_ch3.py (62 checks, mutation-checked)
 - CH4 TODO  per-user read-only snapshot (settings and limits, plan and connections, open trades and journal, strategies on/off, why the last scan skipped) + written guide to every feature
 - CH5 TODO  safety and cost: per-user limits, no profit promises, fencing of document text against hidden instructions
 - CH6 TODO  attachments reach the model: image vision, text files, server PDF text reader (scanned PDF to vision)
@@ -55,6 +55,16 @@ Read this file first, then docs/HANDOFF.md "STATUS BOARD Nov 23" for the older r
 - Your bubble shows only "Attached: name" lines. The placeholder reply says nothing is uploaded yet.
 - There is no jsdom here. tests/test_ch2.py runs the page code in node against a small fake page. It was NOT looked at in a real browser or on a phone: check the look and the file picker on the phone (camera pick and paste inside the Android app belong to CH15).
 - static/sw.js does not list assets (it keeps only the shell and the offline page), so new scripts need no entry there.
+
+## CH3 notes (read before CH4, CH5, CH6)
+- Server: backend/chatmodel.py. prepare(uid, allowed, j) does every check and counts the message only when it passes: paid (402), chat_on (503), key set (503), conversation valid (400), 2 s gap (429), daily cap CHAT_DAILY_CAP default 40 (429). Then sse(msgs) streams {"t": piece} events, then {"done": true}; a failure is {"error": plain words} then done. SYSTEM (the fixed rules text) sits at the top of the file: CH4 adds the snapshot to it or next to it, CH5 adds the fencing.
+- Only (uid, ts) is stored in table chat_uses. The typed words are never stored or logged (the log line prints the error TYPE only).
+- call_stream(msgs, which=None) is the one function tests replace. visionmodel.py was not touched.
+- The model gets only the typed conversation (last 20 messages, 4000 characters each, 24000 in all, roles alternate, last one is the person's). Attachments are NOT sent yet (CH6): chat_net.js ignores them and says so when a message is only an attachment.
+- Page: static/chat_net.js calls window.sxChat.setReply(reply). chat.js now calls the reply function as replyFn(text, files, onChunk); onChunk(piece) grows one bubble. New chat calls window.sxChat.onReset(), which clears the conversation kept in chat_net.js (CH8 will save chats on the server).
+- The tab is still owner-only (OPEN = false). To try it: Render needs the provider key; admin setting chat_on = 1 (POST /api/admin/settings {"chat_on": "1"}); sign in as owner, open the Chat tab.
+- Gunicorn runs 1 worker with 4 threads: a streaming answer holds one thread for its length (a few seconds). The 2 s gap and the daily cap keep this small; revisit before CH16 if many people chat at once.
+- NOT tested here: a real model call, a real phone, Render's proxy with the real stream. Test the first real answer on the phone.
 
 ## Separate track: lot-size work (resume after CH16)
 - DONE and in the repo: Section 1 safe 0.06 default cap, Section 2 lot panel (Automatic / Smallest / Fixed), Section 3 account-size tiers (backend/burst.py TIERS, tests/test_ls1.py). EA is version 1.24 and must be recompiled in MetaEditor.
