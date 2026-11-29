@@ -75,7 +75,12 @@ def _pg():
     return _pool
 @contextmanager
 def _pgc():
-    p = _pg(); c = p.getconn()
+    p = _pg(); c = None
+    for i in range(100):          # WK2: all connections busy -> wait (up to ~10 s) instead of failing with PoolError
+        try: c = p.getconn(); break
+        except Exception as e:
+            if type(e).__name__ != 'PoolError' or i == 99: raise
+            time.sleep(0.1)
     try: yield c
     except Exception:
         try: c.rollback()
