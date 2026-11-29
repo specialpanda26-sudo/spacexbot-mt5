@@ -9,21 +9,23 @@ from . import store as st, risk
 
 BTC = 'BTCUSD'
 
+def _btc(x): return risk.crypto_base(x) == 'BTCUSD'
+
 def _list(): return [x.strip() for x in (st.get('symbols') or '').split(',') if x.strip()]
 
 def mode(): return 'weekend' if st.get('btc_mode') == 'weekend' else 'always'
 
 def status(now=None):
-    listed = [x for x in _list() if risk.is_crypto(x)]
+    listed = [x for x in _list() if _btc(x)]
     return {'on': bool(listed) and st.get('crypto_weekend') != '0', 'listed': listed, 'mode': mode(), 'weekend_now': risk.weekend_shut(now), 'symbols': st.get('symbols')}
 
 def set_on(on, weekend_only=True):
     syms = _list()
     if on:
-        if not any(risk.is_crypto(x) for x in syms): syms.append(BTC)
+        if not any(_btc(x) for x in syms): syms.append(BTC)
         st.put('crypto_weekend', '1'); st.put('btc_mode', 'weekend' if weekend_only else 'always')
     else:
-        syms = [x for x in syms if not risk.is_crypto(x)]
+        syms = [x for x in syms if not _btc(x)]
         if not syms: syms = [x for x in str(st.DEFAULTS.get('symbols') or 'XAUUSD').split(',') if x.strip() and not risk.is_crypto(x)] or ['XAUUSD']
     st.put('symbols', ','.join(syms))
     return status()

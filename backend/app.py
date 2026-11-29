@@ -19,7 +19,7 @@ def _boom(e):
     if isinstance(e, HTTPException): return e
     import traceback; print('500', request.path, repr(e)[:300]); traceback.print_exc(); return jsonify(error='Something hiccuped (%s). Please try again.' % type(e).__name__), 500
 EA_KEY = os.getenv('EA_KEY', ''); ADMINS = {e.strip().lower() for e in os.getenv('ADMIN_EMAILS', '').split(',') if e.strip()}
-from . import manual_close, burst_scope, btc_switch, course, roadmap, guide, deriv_oauth, testlab
+from . import manual_close, burst_scope, btc_switch, markets, course, roadmap, guide, deriv_oauth, testlab
 from . import quickprofit          # QP1: take small profits
 from . import mt5_markets          # PL6: which markets this account's MT5 bot trades
 from . import eafile          # EA1: the SpaceXBridge code and its version, served inside the app
@@ -1016,6 +1016,20 @@ def admin_btc_set(u):
         if 'weekend_only' in j and not isinstance(j['weekend_only'], bool): return jsonify(error='weekend_only must be true or false'), 400
         btc_switch.set_on(j['on'], j.get('weekend_only', True))
     return jsonify(btc_switch.status())
+
+@app.get('/api/admin/markets')
+@need(admin=True)
+def admin_markets_get(u): return jsonify(markets.status())
+
+@app.post('/api/admin/markets')
+@need(admin=True)
+def admin_markets_set(u):
+    j = _j()
+    if 'weekend_only' in j and not isinstance(j['weekend_only'], bool): return jsonify(error='weekend_only must be true or false'), 400
+    if 'symbols' in j:
+        try: markets.set_symbols(j['symbols'], j.get('weekend_only'))
+        except ValueError as e: return jsonify(error=str(e)), 400
+    return jsonify(markets.status())
 
 @app.get('/api/limits')
 @need(verified=True)

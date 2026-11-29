@@ -24,6 +24,14 @@ def btc_contract():
     except (TypeError, ValueError): return 1.0
     return x if math.isfinite(x) and 0 < x <= 1000 else 1.0
 
+def crypto_contract(sym):
+    """Coins per 1.00 lot for a crypto market: Bitcoin uses btc_contract(); any other coin uses the setting contract_<BASE> (e.g. contract_ETHUSD), else 1."""
+    b = risk.crypto_base(sym)
+    if b == 'BTCUSD' or not b: return btc_contract()
+    try: x = float(st.get('contract_' + b) or 1.0)
+    except (TypeError, ValueError): return 1.0
+    return x if math.isfinite(x) and 0 < x <= 100000 else 1.0
+
 def init():
     """Create the two tables. Same SQL on SQLite and Postgres; safe to run on every boot."""
     st.x('CREATE TABLE IF NOT EXISTS assist(uid TEXT PRIMARY KEY,enabled INTEGER DEFAULT 0,balance DOUBLE PRECISION,risk DOUBLE PRECISION,updated BIGINT)')
@@ -39,7 +47,7 @@ def per_lot_loss(sym, entry, sl):
     """USD lost by 1.00 lot if price travels from entry to sl, or None when the symbol's contract is not known."""
     s = str(sym or '').upper(); d = abs(float(entry) - float(sl))
     if s in _CONTRACT: return d * _CONTRACT[s]
-    if risk.is_crypto(s): return d * btc_contract()                 # BTCUSD, BTCUSDm, BTCUSD.a: NOT a forex pair
+    if risk.is_crypto(s): return d * crypto_contract(s)             # BTCUSD, ETHUSDm, BTCUSD.a: NOT a forex pair
     if len(s) == 6 and s.isalpha():
         if s[3:] == 'USD': return d * _FX                           # EURUSD, GBPUSD, AUDUSD: quote currency is USD
         if s[:3] == 'USD' and float(entry) > 0: return d * _FX / float(entry)       # USDJPY, USDCHF, USDCAD: loss is in the quote currency

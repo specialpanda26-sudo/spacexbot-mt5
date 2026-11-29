@@ -62,7 +62,7 @@ def fix_for(code, uid=''):
     if c == 'live account not allowed in EA': return other('Allow live trading (MT5 bridge)', 'off', 'Allow live trading in the MT5 bridge settings, or use a demo account.', 'connect')
     if c == 'learning path not finished': return other('Road to Real', 'not finished', 'Finish the lessons and practice trades, or trade on a demo account.', 'home')
     if c == 'plan ended': return other('Your plan', 'ended', 'Renew your plan to trade.', 'profile')
-    if c == 'weekend/Friday-night risk': return other('Weekend and Friday-night pause', 'on', 'Not a setting you can change: the markets are closed. A Bitcoin market in Symbols keeps the bot looking.', None)
+    if c == 'weekend/Friday-night risk': return other('Weekend and Friday-night pause', 'on', 'Gold and forex are closed on weekends. To trade on Saturday and Sunday, open the Admin panel, find Markets, tick Bitcoin or Ethereum and press Save.', None)
     if c == 'max open positions': return lim('max_open', 'Raise it, or put 0 for no limit.')
     if c == 'max trades today': return lim('max_trades', 'Raise it, or put 0 for no daily limit.')
     if c == 'daily loss limit hit': return lim('daily_loss', 'Raise it, or put 0 to switch it off. The count restarts at 00:00 UTC (3:00 AM Kenya time).')

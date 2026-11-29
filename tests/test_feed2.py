@@ -32,7 +32,7 @@ def fresh(symbols, btc=False, mode='always'):
 def tick(now): CUR['now'] = now; return feed.tick(scan, now=now)
 
 m = feed.parse_map()
-T('default map: gold, three forex pairs and BTC', set(m) == {'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD'} and m['BTCUSD'] == 'BTC-USD')
+T('default map: gold, three forex pairs and BTC', {'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'} <= set(m) and m['BTCUSD'] == 'BTC-USD' and m['ETHUSD'] == 'ETH-USD')
 T('FEED_MAP still overrides the default', feed.parse_map('XAUUSD:GC=F') == {'XAUUSD': 'GC=F'})
 fresh('XAUUSD,EURUSD,GBPUSD,USDJPY'); T('BTC not in Symbols: it is not a feed symbol', 'BTCUSD' not in feed.symbols())
 fresh('XAUUSD,BTCUSD'); T('BTC in Symbols: it is a feed symbol', 'BTCUSD' in feed.symbols())

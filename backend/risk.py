@@ -67,13 +67,20 @@ def real_ok(uid, a):
     if not a.get('allow_live'): return False
     return (bk.mode(uid, 'Deriv') if a.get('src') == 'deriv' else links.mode(uid)) == 'real'
 
-CRYPTO = ('BTCUSD',)          # markets that never close (prefix match, so BTCUSDm, BTCUSD.a, BTCUSDT count too)
+CRYPTO = ('BTCUSD', 'ETHUSD', 'LTCUSD', 'XRPUSD', 'SOLUSD', 'BNBUSD', 'DOGEUSD', 'ADAUSD', 'BCHUSD')          # markets that never close (prefix match, so BTCUSDm, ETHUSD.a, BTCUSDT count too)
 
 def weekend_shut(now=None):
     """Saturday, Sunday, or Friday from 20:00 UTC: gold and forex are closed or too risky."""
     d = dt.datetime.utcfromtimestamp(now or time.time()); return d.weekday() >= 5 or (d.weekday() == 4 and d.hour >= 20)
 
 def is_crypto(sym): return str(sym or '').strip().upper().startswith(CRYPTO)
+
+def crypto_base(sym):
+    """'ETHUSDm' -> 'ETHUSD', 'XAUUSD' -> ''."""
+    s = str(sym or '').strip().upper()
+    for c in CRYPTO:
+        if s.startswith(c): return c
+    return ''
 
 def crypto_open():
     """Weekend exemption: on unless the owner sets crypto_weekend to 0, and only while a crypto market is in the Symbols setting."""
