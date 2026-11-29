@@ -54,8 +54,8 @@ st.x('INSERT INTO signals(symbol,side,entry,sl,tp,risk_pct,strategy,score,status
      ('BTCUSD', 'buy', 1, 1, 1, 1, 's', 1, 'closed', int(SAT - 600), '', int(SAT - 300), -500.0))
 T('BTC weekend: the daily loss limit still stops the bot', risk.global_gate(SAT) == (False, 'daily loss limit hit'))
 # wiring in the real code
-T('app.py: the normal scan skips non-crypto markets at the weekend, only when a BTC market made the gate pass (once)', APP.count("if ok and risk.crypto_open() and risk.weekend_skip(sym): ok, why = False, 'weekend/Friday-night risk'") == 1)
-T('app.py: the burst scan skips them too (once)', APP.count('if not ok or (risk.crypto_open() and risk.weekend_skip(sym)): return') == 1)
+T('app.py: the normal scan skips non-crypto markets at the weekend, only when a BTC market made the gate pass (once)', APP.count("if ok and risk.crypto_open(uid) and risk.weekend_skip(sym): ok, why = False, 'weekend/Friday-night risk'") == 1)
+T('app.py: the burst scan skips them too (once)', APP.count('if not ok or (risk.crypto_open(uid) and risk.weekend_skip(sym)): return') == 1)
 T('risk.py: global_gate no longer shuts every weekend by itself, it asks crypto_open()', "if weekend_shut(now) and not crypto_open(): return False, 'weekend/Friday-night risk'" in RSK and "if d.weekday() >= 5 or (d.weekday() == 4 and d.hour >= 20): return False" not in RSK)
 T('the stop reason text is unchanged (the app words and the Home picture still match)', "'weekend/Friday-night risk': 'Markets are closed or too risky now (weekend or Friday night). It waits.'" in open(os.path.join(ROOT, 'backend', 'botstate.py'), encoding='utf-8').read())
 for f in glob.glob(DB + '*'): os.remove(f)

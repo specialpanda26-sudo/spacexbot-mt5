@@ -56,7 +56,30 @@ def check(uid=''):
     return {'all': not chosen, 'chosen': chosen, 'ea_known': bool(rep), 'markets': rows}
 
 
-def view(uid=''): return check(uid)
+def view(uid=''):
+    """MK3: the check plus the market list the page ticks from."""
+    from . import markets, risk
+    r = check(uid); r['catalog'] = [{'sym': s, 'name': n, 'kind': k} for s, n, k in markets.CATALOG]; r['weekend_now'] = risk.weekend_shut()
+    return r
+
+
+def set_list(uid, syms):
+    """MK3: the person ticks the markets the MT5 bot may trade; the list is REPLACED. Gold left unticked = no gold orders. Raises ValueError in plain words."""
+    if not isinstance(syms, list): raise ValueError('Send the markets as a list')
+    out = []
+    for x in syms:
+        x = str(x or '').strip().upper()
+        if not x: continue
+        if not OK.match(x): raise ValueError('"%s" is not a market name' % x[:20])
+        if x not in out: out.append(x)
+    if not out: raise ValueError('Pick at least one market, or choose "every market"')
+    if len(out) > MAX: raise ValueError('At most %d markets' % MAX)
+    rep = _reported(uid); plan = _plan_lot(uid)
+    for sym in out:
+        if rep and sym not in rep: raise ValueError("The EA is not sending %s, so the bot would trade nothing there. Add it to the EA's Symbols input first." % sym)
+        if plan and sym in rep and plan + 1e-9 < rep[sym]['vol_min']:
+            raise ValueError('Broker minimum lot for %s is %g, above your plan lot %g, so every trade there would be refused.' % (sym, rep[sym]['vol_min'], plan))
+    return _put(uid, out)
 
 
 def switch(uid, to='', mode='only'):

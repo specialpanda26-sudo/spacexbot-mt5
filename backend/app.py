@@ -144,8 +144,8 @@ def _scan_tf(sym, uid, tf, hi):
     if st.get(key) == str(m15[-1]['t']): return          # already evaluated this candle
     st.put(key, m15[-1]['t'])
     ok, why = risk.global_gate(uid=uid)
-    if ok and risk.crypto_open() and risk.weekend_skip(sym): ok, why = False, 'weekend/Friday-night risk'          # the gate passed only because a BTC market is listed: gold and forex still wait
-    if ok and risk.weekday_skip(sym): return          # B1: Bitcoin weekends-only mode, Bitcoin rests on weekdays
+    if ok and risk.crypto_open(uid) and risk.weekend_skip(sym): ok, why = False, 'weekend/Friday-night risk'          # the gate passed only because a BTC market is listed: gold and forex still wait
+    if ok and risk.weekday_skip(sym, uid=uid): return          # B1: Bitcoin weekends-only mode, Bitcoin rests on weekdays
     if not ok: botstate.note(uid, sym, 'gate', why); risk_alerts.gate(uid, why, sym); return
     risk_alerts.watch(uid)
     off = {x for x in (st.get('strategies_off') or '').split(',') if x}
@@ -191,8 +191,8 @@ def _burst_scan(sym, uid=''):
     if time.time() - _last_scan.get(k, 0) < 20: return
     _last_scan[k] = time.time()
     ok, why = burst.look(uid)
-    if not ok or (risk.crypto_open() and risk.weekend_skip(sym)): return
-    if risk.weekday_skip(sym): return          # B1: Bitcoin weekends-only mode
+    if not ok or (risk.crypto_open(uid) and risk.weekend_skip(sym)): return
+    if risk.weekday_skip(sym, uid=uid): return          # B1: Bitcoin weekends-only mode
     m5 = bars.get(sym, 'M5', uid)
     if m5 and len(m5) < 120 and len(bars.get(sym, 'M15', uid)) >= 120: m5 = []          # BT11: too few 5-minute candles for the strategies (a fresh EA start or restart), the 15-minute ones have enough
     tf, hi = ('M5', 'M15') if m5 else ('M15', 'H1')
@@ -238,7 +238,7 @@ def ea_sync():
         if not _paid(who): return jsonify(signal=None, bot=False, expired=True, symbols=st.get('symbols'))          # plan ended: nothing is stored or traded
         a = {k: a[k] for k in ('balance', 'equity', 'open', 'demo', 'allow_live', 'login', 'ver') if k in a}                   # only the fields we know
         ok = {x.strip() for x in (st.get('symbols') or '').split(',') if x.strip()}
-        bz = {s: v for s, v in list(bz.items())[:12] if s in ok}                                                        # only the owner's symbol list
+        ok |= set(mt5_markets.get(who)); bz = {s: v for s, v in list(bz.items())[:12] if s in ok or s.upper() in ok}          # MK3: a market the person ticked is accepted too                                                        # only the owner's symbol list
     if 'ver' in a and not re.fullmatch(r'\d{1,2}\.\d{1,3}', str(a.get('ver'))): a.pop('ver')          # EA1: only a plain version number is kept
     a.pop('sym', None)
     if sy: a['sym'] = sy          # S3: only checked numbers are kept; an old EA sends none and nothing changes
@@ -1095,7 +1095,9 @@ def mk_get(u): return jsonify(mt5_markets.view('' if u.get('admin') else u['uid'
 def mk_set(u):
     j = _j(); sc = '' if u.get('admin') else u['uid']
     if not isinstance(j, dict): return jsonify(error='Send the choice as an object'), 400
-    try: mt5_markets.switch(sc, j.get('to', ''), j.get('mode', 'only'))
+    try:
+        if isinstance(j.get('markets'), list): mt5_markets.set_list(sc, j['markets'])          # MK3: the ticked list
+        else: mt5_markets.switch(sc, j.get('to', ''), j.get('mode', 'only'))
     except ValueError as e: return jsonify(error=str(e)), 400
     return jsonify(mt5_markets.view(sc))
 

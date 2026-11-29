@@ -82,9 +82,18 @@ def crypto_base(sym):
         if s.startswith(c): return c
     return ''
 
-def crypto_open():
+def _picked(uid, sym=None):
+    """MK3: the markets this person ticked for the MT5 bot (empty = no choice made)."""
+    try:
+        from . import mt5_markets
+        return [x for x in mt5_markets.get(uid) if sym is None or x == str(sym).strip().upper()]
+    except Exception: return []
+
+def crypto_open(uid=None):
     """Weekend exemption: on unless the owner sets crypto_weekend to 0, and only while a crypto market is in the Symbols setting."""
-    return st.get('crypto_weekend') != '0' and any(is_crypto(x) for x in (st.get('symbols') or '').split(','))
+    if st.get('crypto_weekend') == '0': return False
+    if any(is_crypto(x) for x in (st.get('symbols') or '').split(',')): return True
+    return uid is not None and any(is_crypto(x) for x in _picked(uid))          # MK3: a coin the person ticked keeps the bot looking at weekends
 
 def weekend_ok():
     """WK1: the owner's switch 'Trade on weekends' (setting weekend_trade = 1): the weekend / Friday-night pause is off for every market."""
@@ -94,9 +103,9 @@ def weekend_skip(sym, now=None):
     """True = do not trade this market now because of the weekend rule (every market except crypto when the exemption is on)."""
     return weekend_shut(now) and not weekend_ok() and not (st.get('crypto_weekend') != '0' and is_crypto(sym))
 
-def weekday_skip(sym, now=None):
+def weekday_skip(sym, now=None, uid=None):
     """B1: 'weekends only' Bitcoin mode: a crypto market rests on weekdays (gold and forex trade then). Off when btc_mode is not 'weekend' or crypto_weekend = 0."""
-    return is_crypto(sym) and st.get('crypto_weekend') != '0' and st.get('btc_mode') == 'weekend' and not weekend_shut(now)
+    return is_crypto(sym) and st.get('crypto_weekend') != '0' and st.get('btc_mode') == 'weekend' and not weekend_shut(now) and not (uid is not None and _picked(uid, sym))          # MK3: a coin the person ticked trades on weekdays too
 
 def streak_state(uid='', now=None):
     """None, or the losing-streak pause that is on now: {'k', 'until', 'pnls' (the k last setup results), 'since' (when the last loss closed)}.
@@ -125,7 +134,7 @@ def global_gate(now=None, uid='', burst=False):
         if a.get('demo') is not True and not real_ok(uid, a): return False, 'real account needs Real mode and live trading allowed'
         if a.get('demo') is not True and not roadmap.real_allowed(uid): return False, 'learning path not finished'          # C3: lessons + practice trades first
     elif a.get('demo') is False and not a.get('allow_live'): return False, 'live account not allowed in EA'
-    if weekend_shut(now) and not crypto_open() and not weekend_ok(): return False, 'weekend/Friday-night risk'          # a BTC market in Symbols keeps the bot looking; other markets are skipped per market (weekend_skip)
+    if weekend_shut(now) and not crypto_open(uid) and not weekend_ok(): return False, 'weekend/Friday-night risk'          # a BTC market in Symbols keeps the bot looking; other markets are skipped per market (weekend_skip)
     if not burst and open_count(uid, a, now) >= limits.max_open(uid): return False, 'max open positions'          # burst mode has its own ceiling (burst.py)
     if openrisk.full(uid): return False, 'open stop-loss ceiling reached'          # Section 2: a managed size waits, it never closes trades because of this
     since = int(now - now % 86400)
