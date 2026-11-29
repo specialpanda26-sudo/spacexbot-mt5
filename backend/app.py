@@ -21,6 +21,7 @@ def _boom(e):
 EA_KEY = os.getenv('EA_KEY', ''); ADMINS = {e.strip().lower() for e in os.getenv('ADMIN_EMAILS', '').split(',') if e.strip()}
 from . import manual_close, burst_scope, btc_switch, markets, course, roadmap, guide, deriv_oauth, testlab
 from . import quickprofit          # QP1: take small profits
+from . import recount          # WK1: recount open trades
 from . import mt5_markets          # PL6: which markets this account's MT5 bot trades
 from . import eafile          # EA1: the SpaceXBridge code and its version, served inside the app
 from . import openrisk          # Section 2: total stop-loss ceiling for a managed account size
@@ -1030,6 +1031,30 @@ def admin_markets_set(u):
         try: markets.set_symbols(j['symbols'], j.get('weekend_only'))
         except ValueError as e: return jsonify(error=str(e)), 400
     return jsonify(markets.status())
+
+@app.get('/api/admin/weekend')
+@need(admin=True)
+def admin_weekend_get(u): return jsonify(on=risk.weekend_ok(), weekend_now=risk.weekend_shut())
+
+@app.post('/api/admin/weekend')
+@need(admin=True)
+def admin_weekend_set(u):
+    """WK1: Trade on weekends. On = the weekend / Friday-night pause is off for every market. Every other safety rule stays."""
+    j = _j()
+    if not isinstance(j.get('on'), bool): return jsonify(error='on must be true or false'), 400
+    st.put('weekend_trade', '1' if j['on'] else '0')
+    return jsonify(on=risk.weekend_ok(), weekend_now=risk.weekend_shut())
+
+@app.post('/api/trades/recount')
+@need(verified=True)
+def trades_recount(u):
+    """WK1: count the open trades again. Records of trades that no longer exist are marked expired (never deleted); trades with a broker ticket are re-checked with Deriv."""
+    try: r = recount.run(_mine(u), bool(u.get('admin')))
+    except Exception as e: return jsonify(error='Could not recount: ' + str(e)[:80]), 500
+    if r['with_ticket'] and u.get('uid'):
+        try: deriv.kick(u['uid'], _scan, _paid)
+        except Exception as e: print('recount: deriv check not started', str(e)[:80])
+    return jsonify(r)
 
 @app.get('/api/limits')
 @need(verified=True)

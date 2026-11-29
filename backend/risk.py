@@ -86,9 +86,13 @@ def crypto_open():
     """Weekend exemption: on unless the owner sets crypto_weekend to 0, and only while a crypto market is in the Symbols setting."""
     return st.get('crypto_weekend') != '0' and any(is_crypto(x) for x in (st.get('symbols') or '').split(','))
 
+def weekend_ok():
+    """WK1: the owner's switch 'Trade on weekends' (setting weekend_trade = 1): the weekend / Friday-night pause is off for every market."""
+    return st.get('weekend_trade') == '1'
+
 def weekend_skip(sym, now=None):
     """True = do not trade this market now because of the weekend rule (every market except crypto when the exemption is on)."""
-    return weekend_shut(now) and not (st.get('crypto_weekend') != '0' and is_crypto(sym))
+    return weekend_shut(now) and not weekend_ok() and not (st.get('crypto_weekend') != '0' and is_crypto(sym))
 
 def weekday_skip(sym, now=None):
     """B1: 'weekends only' Bitcoin mode: a crypto market rests on weekdays (gold and forex trade then). Off when btc_mode is not 'weekend' or crypto_weekend = 0."""
@@ -121,7 +125,7 @@ def global_gate(now=None, uid='', burst=False):
         if a.get('demo') is not True and not real_ok(uid, a): return False, 'real account needs Real mode and live trading allowed'
         if a.get('demo') is not True and not roadmap.real_allowed(uid): return False, 'learning path not finished'          # C3: lessons + practice trades first
     elif a.get('demo') is False and not a.get('allow_live'): return False, 'live account not allowed in EA'
-    if weekend_shut(now) and not crypto_open(): return False, 'weekend/Friday-night risk'          # a BTC market in Symbols keeps the bot looking; other markets are skipped per market (weekend_skip)
+    if weekend_shut(now) and not crypto_open() and not weekend_ok(): return False, 'weekend/Friday-night risk'          # a BTC market in Symbols keeps the bot looking; other markets are skipped per market (weekend_skip)
     if not burst and open_count(uid, a, now) >= limits.max_open(uid): return False, 'max open positions'          # burst mode has its own ceiling (burst.py)
     if openrisk.full(uid): return False, 'open stop-loss ceiling reached'          # Section 2: a managed size waits, it never closes trades because of this
     since = int(now - now % 86400)
