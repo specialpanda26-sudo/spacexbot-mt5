@@ -9,7 +9,7 @@ T('no hard-coded colours, no innerHTML, nothing sent to the server', not re.sear
 T('cards are hidden with a class, never removed or moved', 'orgx-off' in js and not re.search(r'removeChild|\.remove\(\)|appendChild\(c\)', js))
 NODE = r"""
 const L = require(process.argv[1]); const res = []; const T = (n, ok) => res.push([n, !!ok]);
-const c = (id, ts, cls) => L.classify(id, ts, cls);
+const c = (id, ts, cls) => L.classify("bot", id, ts, cls);
 T("Burst mode, Strategy switching, Lot size, Auto-cycle, Group target and loss -> Trading", ["Burst mode", "Strategy switching", "Lot size calculator", "Auto-cycle", "Group target and loss", "Small account settings", "Take small profits"].every(t => c("", [t])[0] === "trade"));
 T("My limits, Session limits, Trading paused -> Safety", ["My limits", "Session limits", "Trading paused", "Pause requests"].every(t => c("", [t])[0] === "safe"));
 T("Bot status, Account, Autobot, Run check, Open trades -> Overview", ["Bot status", "Account", "Autobot", "Run check", "Open trades", "Trade on"].every(t => c("", [t])[0] === "status"));
@@ -43,8 +43,8 @@ try:
           const mk = (t, id) => { const d = document.createElement("div"); d.className = "card"; if (id) d.id = id; d.innerHTML = '<div class="card-head"><h2>' + t + '</h2></div><p>x</p>'; v.insertBefore(d, v.firstChild); return d; };
           window.__c = { burst: mk("Burst mode"), lim: mk("My limits"), stat: mk("Bot status"), tool: mk("Bot memory"), odd: mk("Something new") }; }''')
         pg.wait_for_timeout(300)
-        click = lambda c: pg.evaluate('(c) => document.querySelector(".orgx button[data-c=" + c + "]").click()', c)
-        st = lambda: pg.evaluate('''() => { const o = {}; for (const k in window.__c) o[k] = window.__c[k].classList.contains("orgx-off"); o.cur = sxOrg.current(); o.first = document.getElementById("view-bot").firstChild.className; return o; }''')
+        click = lambda c: pg.evaluate('(c) => document.querySelector("#view-bot .orgx button[data-c=" + c + "]").click()', c)
+        st = lambda: pg.evaluate('''() => { const o = {}; for (const k in window.__c) o[k] = window.__c[k].classList.contains("orgx-off"); o.cur = sxOrg.bot.current(); o.first = document.getElementById("view-bot").firstChild.className; return o; }''')
         s = st()
         T('browser: the bar is the first thing in the Bot tab even when other scripts insert before it', s['first'] == 'orgx')
         T('browser: Overview shows the status card and hides trading, safety and tools cards', s['cur'] == 'status' and not s['stat'] and s['burst'] and s['lim'] and s['tool'])
@@ -53,14 +53,14 @@ try:
         T('browser: Trading shows Burst mode only', not s['burst'] and s['lim'] and s['stat'] and s['tool'] and not s['odd'])
         click('safe'); s = st()
         T('browser: Safety shows My limits only', not s['lim'] and s['burst'] and s['stat'])
-        T('browser: the pressed button is marked', pg.evaluate('document.querySelector(\'.orgx button[aria-pressed="true"]\').dataset.c') == 'safe')
+        T('browser: the pressed button is marked', pg.evaluate('document.querySelector(\'#view-bot .orgx button[aria-pressed="true"]\').dataset.c') == 'safe')
         T('browser: the choice is remembered', pg.evaluate('localStorage.getItem("sxb_orgcat")') == 'safe')
         pg.evaluate('window.__c.tool.scrollIntoView()'); pg.wait_for_timeout(50); s = st()
         T('browser: a jump to a card in another section opens that section', s['cur'] == 'tools' and not s['tool'] and s['lim'])
         click('trade'); pg.evaluate('window.__c.burst.querySelector("h2").textContent = "Safety gates"'); pg.wait_for_timeout(250); s = st()
         T('browser: a card whose heading changes moves to its new section (Burst card renamed Safety gates is hidden in Trading)', s['burst'] is True)
         T('browser: no page errors', not errs)
-        pg.set_viewport_size({'width': 390, 'height': 844}); h = pg.evaluate('(() => { document.getElementById("view-bot").style.display = "block"; return document.querySelector(".orgx").getBoundingClientRect().width; })()')
+        pg.set_viewport_size({'width': 390, 'height': 844}); h = pg.evaluate('(() => { document.getElementById("view-bot").style.display = "block"; return document.querySelector("#view-bot .orgx").getBoundingClientRect().width; })()')
         T('browser: the bar fits the phone width', 300 < h <= 390)
         b.close()
 except Exception as e:
