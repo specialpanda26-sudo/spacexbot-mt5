@@ -4,7 +4,7 @@ R = pathlib.Path(__file__).resolve().parent.parent
 js = (R / 'static' / 'organize.js').read_text(encoding='utf-8'); idx = (R / 'static' / 'index.html').read_text(encoding='utf-8')
 res = []
 def T(n, ok): res.append((n, bool(ok))); print('PASS' if ok else 'FAIL', n)
-T('organize.js loads after the other scripts', '<script src="/static/chat_live.js"></script><script src="/static/organize.js"></script>' in idx)
+T('organize.js loads after the other scripts', '<script src="/static/chat_net.js"></script>\n<script src="/static/organize.js"></script>' in idx)
 T('no hard-coded colours, no innerHTML, nothing sent to the server', not re.search(r'#[0-9a-fA-F]{6}\b|innerHTML|fetch\(|XMLHttpRequest', js))
 T('cards are hidden with a class, never removed or moved', 'orgx-off' in js and not re.search(r'removeChild|\.remove\(\)|appendChild\(c\)', js))
 NODE = r"""
