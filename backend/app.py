@@ -686,7 +686,7 @@ def screen_read(u):
 @need(verified=True)
 def chat_status(u):
     """CH3: is the chat on, may this person use it, how many messages are left today. Never shows a key."""
-    return jsonify(chatmodel.status(u['uid'], bool(u['active'])))
+    return jsonify(chatmodel.status(u['uid'], bool(u['active']), bool(u.get('admin'))))          # CH5: the owner also sees the day's totals (numbers only)
 
 @app.post('/api/chat')
 @need(verified=True)

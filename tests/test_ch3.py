@@ -17,7 +17,7 @@ A, B, CAT, BOSS = 'dev-amy@x.com', 'dev-bob@x.com', 'dev-cat@x.com', 'dev-boss@x
 for u in (A, B): st.x('UPDATE users SET plan_until=? WHERE uid=?', (int(time.time()) + 86400 * 30, u))
 seen = []
 def fake(pieces):
-    def f(msgs, which=None): seen.append(msgs); return iter(pieces)
+    def f(msgs, which=None, system=None): seen.append(msgs); return iter(pieces)
     return f
 cm.call_stream = fake(['Hello ', 'there.'])
 def post(e, msgs, **k):
@@ -35,7 +35,7 @@ T('no key on the server: 503, nothing counted, no key text', r.status_code == 50
 
 r = post('amy@x.com', U('What is risk?'))
 ev = events(r)
-T('a paid person gets a stream: event-stream type, pieces, then done', r.status_code == 200 and r.mimetype == 'text/event-stream' and [e.get('t') for e in ev[:2]] == ['Hello ', 'there.'] and ev[-1] == {'done': True})
+T('a paid person gets a stream: event-stream type, pieces, then done', r.status_code == 200 and r.mimetype == 'text/event-stream' and ''.join(e.get('t', '') for e in ev) == 'Hello there.' and ev[-1] == {'done': True})
 T('the stream is not cached or buffered by a proxy', 'no-cache' in r.headers.get('Cache-Control', '') and r.headers.get('X-Accel-Buffering') == 'no')
 T('the model got only the typed conversation (no system text in it)', seen[-1] == [{'role': 'user', 'content': 'What is risk?'}])
 T('the message was counted once', cm.used(A) == 1)
@@ -65,12 +65,12 @@ r = c.post('/api/chat', data='not json', headers=H('bob@x.com'), content_type='a
 
 # errors in the stream and what is kept
 MARK = 'MARKER-HELLO-42'; free(B)
-def boom(msgs, which=None):
+def boom(msgs, which=None, system=None):
     yield 'partial '
     raise vm.ModelError('The chat rejected its key (401). The owner must check the key on the server.')
 cm.call_stream = boom; r = post('bob@x.com', U(MARK)); ev = events(r)
 T('an error after some words: the words, then an error event, then done', ev[0] == {'t': 'partial '} and 'error' in ev[1] and ev[-1] == {'done': True})
-def boom2(msgs, which=None): raise RuntimeError('trouble with ' + msgs[-1]['content'] + ' sk-SECRET-KEY-123')
+def boom2(msgs, which=None, system=None): raise RuntimeError('trouble with ' + msgs[-1]['content'] + ' sk-SECRET-KEY-123')
 cm.call_stream = boom2; free(B); buf = io.StringIO()
 with contextlib.redirect_stdout(buf): r = post('bob@x.com', U(MARK))
 body = r.get_data(as_text=True)
@@ -122,7 +122,7 @@ T('the chat is off by default', st.DEFAULTS['chat_on'] == '0')
 src = open(os.path.join(ROOT, 'backend', 'chatmodel.py'), encoding='utf-8').read()
 vsrc = open(os.path.join(ROOT, 'backend', 'visionmodel.py'), encoding='utf-8').read()
 T('visionmodel.py is untouched by the chat (no chat code, ask() still image only)', 'chatmodel' not in vsrc and 'stream' not in vsrc and 'def ask(jpeg_b64, prompt, which=None)' in vsrc)
-T('the chat module reads keys only through visionmodel and never prints them', 'getenv(vm.PROVIDERS' in src and 'print(' in src and src.count('print(') == 1)
+T('the chat module reads keys only through visionmodel and never prints them', 'getenv(vm.PROVIDERS' in src and all('type(e).__name__' in l for l in src.split(chr(10)) if 'print(' in l))          # CH5: every print shows an error TYPE only
 js = open(os.path.join(ROOT, 'static', 'chat_net.js'), encoding='utf-8').read(); chat = open(os.path.join(ROOT, 'static', 'chat.js'), encoding='utf-8').read(); idx = open(os.path.join(ROOT, 'static', 'index.html'), encoding='utf-8').read()
 T('chat_net.js loads after chat_attach.js', '<script src="/static/chat_attach.js"></script><script src="/static/chat_net.js"></script>' in idx)
 T('chat_net.js never uses innerHTML or browser storage and keeps no token', not any(w in js for w in ('innerHTML', 'localStorage', 'sessionStorage', 'document.write')))

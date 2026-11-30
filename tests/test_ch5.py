@@ -154,7 +154,7 @@ cols = [x[1] for x in sqlite3.connect(DB).execute('PRAGMA table_info(chat_day)')
 raw = b''.join(open(f, 'rb').read() for f in glob.glob(DB + '*'))
 T('the totals table holds numbers only and no typed word, document word or answer word is in the database', cols == ['day', 'msgs', 'typed', 'docs', 'answer', 'guarded', 'flagged'] and MARK.encode() not in raw and b'Summarise my notes' not in raw and b'Fine, thanks' not in raw)
 csrc = open(os.path.join(ROOT, 'backend', 'chatmodel.py'), encoding='utf-8').read()
-T('every log line in chatmodel prints an error type only', csrc.count('print(') == 3 and all('type(e).__name__' in l for l in csrc.split('\n') if 'print(' in l))
+T('every log line in chatmodel prints an error type only', csrc.count('print(') == 2 and all('type(e).__name__' in l for l in csrc.split('\n') if 'print(' in l))
 for f in glob.glob(DB + '*'): os.remove(f)
 bad = [n for n, ok in R if not ok]
 print('%d/%d passed' % (len(R) - len(bad), len(R))); sys.exit(1 if bad else 0)

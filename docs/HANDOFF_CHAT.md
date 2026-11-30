@@ -33,8 +33,9 @@ Read this file first, then docs/HANDOFF.md "STATUS BOARD Nov 23" for the older r
 - CH1 DONE  chat page shell, composer, chips (owner-only)
 - CH2 DONE  composer + "+" menu (PDF, image, photo, text file, Share screen) + removable chips + long paste becomes transcript.txt chip (tap to preview or remove). Plan: NEW file static/chat_attach.js that plugs into window.sxChat.tools; do not rewrite chat.js; add its script tag after chat.js in index.html; tests/test_ch2.py. Files stay in the page until CH3/CH6 send them.
 - CH3 DONE  POST /api/chat (streams server-sent events), GET /api/chat/status, backend/chatmodel.py (reuses visionmodel PROVIDERS and keys), static/chat_net.js (streams into one bubble), setting chat_on (default 0), tests/test_ch3.py (62 checks, mutation-checked)
-- CH4 TODO  per-user read-only snapshot (settings and limits, plan and connections, open trades and journal, strategies on/off, why the last scan skipped) + written guide to every feature
-- CH5 TODO  safety and cost: per-user limits, no profit promises, fencing of document text against hidden instructions
+- CH4 PART 1 DONE  written guide to every feature: backend/chatguide.py text(), carried by chatmodel.SYSTEM, tests/test_ch4.py (11 checks)
+- CH4 PART 2 TODO  per-user read-only snapshot (settings and limits, plan and connections, open trades and journal, strategies on/off, why the last scan skipped). Hook ready: call_stream(msgs, which=None, system=None) and sse(msgs, system=None); pass the snapshot as part of `system` (never in the typed messages)
+- CH5 DONE  safety and cost: backend/chatfence.py (attached documents fenced as data, orders inside them flagged), backend/chatguard.py (a promise of profit in an answer becomes one honest line), hourly cap CHAT_HOURLY_CAP (15), global daily cap CHAT_GLOBAL_CAP (1000), day totals in table chat_day (numbers only; the owner sees them in GET /api/chat/status), tests/test_ch5.py (44 checks)
 - CH6 TODO  attachments reach the model: image vision, text files, server PDF text reader (scanned PDF to vision)
 - CH7 TODO  actions with Confirm cards (example: set risk to 0.5%)
 - CH8 TODO  saved chats per user and a clear button
@@ -55,6 +56,9 @@ Read this file first, then docs/HANDOFF.md "STATUS BOARD Nov 23" for the older r
 - Your bubble shows only "Attached: name" lines. The placeholder reply says nothing is uploaded yet.
 - There is no jsdom here. tests/test_ch2.py runs the page code in node against a small fake page. It was NOT looked at in a real browser or on a phone: check the look and the file picker on the phone (camera pick and paste inside the Android app belong to CH15).
 - static/sw.js does not list assets (it keeps only the shell and the offline page), so new scripts need no entry there.
+
+## Repair note (Nov 30)
+The repo had CH5 half in place: chatfence, chatguard, the caps and chat_day were there, but chatmodel.sse did not use the guard or count the totals, call_stream had no `system` argument, GET /api/chat/status did not pass the admin flag, and backend/chatguide.py (imported by tests/test_ch5.py) was missing, so test_ch5 could not start. All repaired. Changes in tests: test_ch3 fakes take system=None; the stream check joins the pieces (the guard releases whole sentences, so piece sizes can change); the print check says every print shows an error TYPE only (test_ch5 expects 2 prints in chatmodel).
 
 ## CH3 notes (read before CH4, CH5, CH6)
 - Server: backend/chatmodel.py. prepare(uid, allowed, j) does every check and counts the message only when it passes: paid (402), chat_on (503), key set (503), conversation valid (400), 2 s gap (429), daily cap CHAT_DAILY_CAP default 40 (429). Then sse(msgs) streams {"t": piece} events, then {"done": true}; a failure is {"error": plain words} then done. SYSTEM (the fixed rules text) sits at the top of the file: CH4 adds the snapshot to it or next to it, CH5 adds the fencing.
