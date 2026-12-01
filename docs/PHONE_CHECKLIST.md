@@ -35,4 +35,14 @@ Do these in order after a Render deploy. Tick each one. Nothing here claims the 
 20. Pay for a plan with a real M-Pesa number that is NOT yours (the owner's own number is the case that already worked). The STK prompt must arrive, the plan must activate, a receipt email must arrive.
 21. "Your plan ends soon" shows within 3 days of the end, "Your plan has ended" after it, each once.
 
+## G. Chat voice (CH9)
+22. Chat tab: tap the microphone next to Send. The phone asks once for the microphone: allow it. The box must turn into a recording box (X, moving waveform, timer, green arrow) and a card must open in the middle of the screen with green bars.
+23. Say one sentence. The bars must move with your voice, the words must appear (grey first, then solid), and the status must switch between Listening and Transcribing.
+24. Tap the green arrow: your words must appear as your message and the answer must come.
+25. Record again, stop talking for about 10 seconds, then talk again. All your words must be there, each ONCE (no repeated words).
+26. Record, then tap the X: nothing is sent. Record, then switch to another tab or app: the recording must stop and the phone's microphone indicator must go off.
+27. Deny the microphone (browser site settings) and tap the mic: a plain message says it is blocked.
+28. Inside the Android app (not Chrome): the mic shows "Voice typing is not available in this browser". That is expected until CH15.
+29. If the bars stay flat while the words still appear, write down the phone model and the browser: some phones give the microphone to speech only.
+
 Write down every item that failed with the exact text on the screen. Give that list to the next AI together with docs/HANDOFF.md.
