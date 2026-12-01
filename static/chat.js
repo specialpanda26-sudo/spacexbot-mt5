@@ -101,6 +101,7 @@
   function placeholder(text, fl) {
     return Promise.resolve("The chat brain is not connected yet. This tab is the layout only, so you can check how it looks. Your message above is just shown back to you." + (fl && fl.length ? " Your " + fl.length + " attachment(s) stay on this device; nothing is uploaded yet." : ""));
   }
+  function phase(p) { var c = $("cx"); if (c) c.setAttribute("data-phase", p); if (window.sxChat && window.sxChat.onPhase) window.sxChat.onPhase(p); }          /* CH10: idle / thinking / talking, for the cartoon */
   function submit(text) {
     text = String(text == null ? input.value : text).trim();
     var fl = files().slice();          /* CH2: what is attached goes with the message */
@@ -109,12 +110,12 @@
     if (window.sxChat && window.sxChat.clearFiles) window.sxChat.clearFiles();          /* CH2: the chips leave the box when the message goes */
     refresh();
     add("me", text, fl); BUSY = true; refresh();
-    var wait = thinking(), live = null;          /* CH3: a reply may stream: onChunk(piece) grows ONE bubble as the words arrive */
-    var onChunk = function (piece) { if (!live) { wait.remove(); live = add("bot", ""); } live.querySelector(".cx-t").textContent += piece; toBottom(); };
+    var wait = thinking(), live = null; phase("thinking");          /* CH10: after the waiting bubble exists, so its avatar is the one that sways */          /* CH3: a reply may stream: onChunk(piece) grows ONE bubble as the words arrive */
+    var onChunk = function (piece) { if (!live) { wait.remove(); live = add("bot", ""); phase("talking"); } live.querySelector(".cx-t").textContent += piece; toBottom(); };
     Promise.resolve().then(function () { return (replyFn || placeholder)(text, fl, onChunk); })
       .then(function (ans) { if (live) return; wait.remove(); add("bot", ans || "I have no answer for that yet."); },
             function (e) { var msg = (e && e.message) || "Something went wrong. Try again in a moment."; if (live) { live.querySelector(".cx-t").textContent += "\n\n" + msg; return; } wait.remove(); add("bot", msg); })
-      .then(function () { BUSY = false; refresh(); });
+      .then(function () { BUSY = false; refresh(); phase("idle"); });
   }
   function fit() { input.style.height = "auto"; input.style.height = Math.min(180, input.scrollHeight) + "px"; }
   function files() { return (window.sxChat && window.sxChat.files) || []; }          /* CH2 */
@@ -147,5 +148,5 @@
   gate(); setInterval(gate, 1500);
   window.addEventListener("hashchange", function () { if (location.hash === "#chat") { gate(); setTimeout(function () { try { input.focus({ preventScroll: true }); } catch (e) {} }, 400); } });
 
-  window.sxChat = { add: add, send: submit, reset: reset, refresh: refresh, tools: tools, busy: function () { return BUSY; },          /* CH8 */ setReply: function (fn) { replyFn = typeof fn === "function" ? fn : null; } };
+  window.sxChat = { add: add, send: submit, reset: reset, refresh: refresh, tools: tools, busy: function () { return BUSY; }, phase: function () { var c = $("cx"); return (c && c.getAttribute("data-phase")) || "idle"; },          /* CH8 */ setReply: function (fn) { replyFn = typeof fn === "function" ? fn : null; } };
 })();

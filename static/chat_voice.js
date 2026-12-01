@@ -1,299 +1,204 @@
-/* CH9: voice input for the Chat tab (Section 9).
-   A mic button sits beside Send. Tap it and the composer box turns into a RECORDING BOX (Cancel, live waveform, timer, Send) and a voice card opens in the CENTRE of the
-   screen: bars that beat with your voice, the words appearing as the browser turns speech into text, and a status that says Listening or Transcribing.
-   Send puts the words in the box and sends them like typed words; Cancel throws them away. Nothing is recorded or kept by spaceXBot: the words are made by the BROWSER'S
-   own speech service (free version, owner's decision) and only the finished text is sent, through the normal chat.
-   Plugs into the shell (static/chat.js): window.sxChat.send(), window.sxChat.busy(). Adds window.sxChat.voice = { start, send, cancel, active }.
-   The pure part (fmtTime, rms, spectrumBars, cleanText, joinTyped, makeTranscript, errorWords, nextAfterEnd, supportOf, label) also loads in node, for tests/test_ch9.py. */
-(function (root) {
+/* CH9: voice input for the chat. A microphone button next to Send opens a voice box: beeping bars in the centre, your words as you speak,
+   a timer, a small live waveform, Cancel and Send. Free: it uses the browser's own speech recognition (no server, no key, no cost).
+   The words are only typed into the message box and sent like typed words: nothing here calls our server. The browser's speech service may process the sound
+   (the box says so). The microphone is released the moment you tap Cancel or Send, or when it stops.
+   The controller (make) has no page code in it, so node tests can run it with fakes. Words are written with textContent, never as HTML.
+   CH10 will move the cartoon with window.sxChat.voiceLevel(); CH11 adds spoken replies; CH15 adds the Android microphone permission. */
+(function () {
   "use strict";
-  var LIM = { maxSec: 180, maxChars: 4000, restartMax: 60, quickMs: 700, quickEnds: 3, stopWaitMs: 900, bars: 15, wave: 28 };
-  var SAY = {
-    none: "I did not hear anything. Try again.",
-    blocked: "The microphone is blocked. Allow it for this site in your browser or phone settings, then try again.",
-    nomic: "No microphone was found, or another app is using it.",
-    network: "Voice typing needs an internet connection.",
-    lang: "This language is not supported for voice typing.",
-    stopped: "Voice typing stopped. Try again.",
-    gaveup: "The microphone keeps stopping. Try again, or use the microphone key on your keyboard.",
-    nosupport: "Voice typing is not available in this browser. Use the microphone key on your phone keyboard, or open the app in Chrome.",
-    busy: "Wait for the answer first.",
-    say: "Say something. Your words appear here.",
-    privacy: "Your browser turns your voice into words. spaceXBot does not record or keep the audio."
-  };
-  var LABEL = { starting: "Starting the microphone", listening: "Listening", transcribing: "Transcribing", full: "Time is up. Send or cancel." };
+  var WAIT = "Wait for the answer to finish first.";
+  var NOSUP = "Voice typing is not available here. Use the microphone on your keyboard instead.";
+  var NOHEAR = "I did not hear anything. Try again.";
 
-  function fmtTime(s) { s = Math.max(0, Math.floor(Number(s) || 0)); var m = Math.floor(s / 60), r = s % 60; return m + ":" + (r < 10 ? "0" : "") + r; }
-  /* loudness 0..1 from a time-domain buffer (128 = silence) */
-  function rms(buf) {
-    if (!buf || !buf.length) return 0;
-    var s = 0, i, v; for (i = 0; i < buf.length; i++) { v = (buf[i] - 128) / 128; s += v * v; }
-    return Math.min(1, Math.sqrt(s / buf.length) * 4);
-  }
-  /* n bar heights 0..1 from frequency data: bins 1..40 hold the human voice */
-  function spectrumBars(freq, n) {
-    var out = [], lo = 1, hi = Math.min((freq && freq.length) || 0, 40), span = (hi - lo) / n, k, i, a, b, s, c;
-    for (k = 0; k < n; k++) {
-      if (hi <= lo) { out.push(0); continue; }
-      a = Math.floor(lo + k * span); b = Math.max(a + 1, Math.floor(lo + (k + 1) * span)); s = 0; c = 0;
-      for (i = a; i < b && i < hi; i++) { s += freq[i]; c++; }
-      out.push(Math.min(1, (c ? s / c : 0) / 255 * 1.5));
+  function join(a, b) { a = String(a || "").trim(); return (a ? a + " " : "") + b; }
+
+  function make(env) {
+    var MAXSEC = env.maxSec || 120, MAXRESTART = 30;
+    var S = {}, st = "idle", rec = null, base = "", cur = "", secs = 0, t0 = 0, stopTick = null, restarts = 0, usedMeter = false, retried = false, last = 0, gen = 0, cb = function () {};
+    function words() { return (base + " " + cur).replace(/\s+/g, " ").trim(); }
+    function emit(x) { x = x || {}; cb({ state: st, secs: secs, words: words(), error: x.error || "", note: x.note || "" }); }
+    function detach(r) { if (r) { r.onresult = r.onerror = r.onend = r.onspeechstart = null; } }
+    function stopAll() {
+      gen++;
+      if (stopTick) { stopTick(); stopTick = null; }
+      var r = rec; rec = null; detach(r); if (r) { try { r.abort(); } catch (e) {} }
+      if (env.meter) { try { env.meter.stop(); } catch (e) {} }
+      usedMeter = false;
     }
-    return out;
-  }
-  function cleanText(t, max) {
-    t = String(t == null ? "" : t).replace(/\s+/g, " ").trim(); max = max || LIM.maxChars;
-    if (t.length <= max) return t;
-    t = t.slice(0, max); var sp = t.lastIndexOf(" "); return (sp > max * 0.8 ? t.slice(0, sp) : t).trim();
-  }
-  function joinTyped(typed, spoken) { return cleanText([String(typed || "").trim(), String(spoken || "").trim()].filter(Boolean).join(" ")); }
-  /* One recording can be several recognition sessions (the browser stops after a silence and we start it again). Each session reports ALL its results every time,
-     so the text is rebuilt from the list, never added up: that is what stops repeated words on phones. */
-  function makeTranscript() {
-    var done = [], fin = "", inter = "";
-    function clean(a) { return cleanText(a.filter(Boolean).join(" ")); }
-    return {
-      begin: function () { fin = ""; inter = ""; },
-      update: function (list) {
-        var f = [], i = [], k, r; list = list || [];
-        for (k = 0; k < list.length; k++) { r = list[k]; if (!r || !String(r.t || "").trim()) continue; (r.f ? f : i).push(String(r.t).trim()); }
-        fin = f.join(" "); inter = i.join(" ");
-      },
-      end: function () { var t = clean([fin, inter]); if (t) done.push(t); fin = ""; inter = ""; },
-      parts: function () { return { done: done.join(" "), fin: fin, inter: inter }; },
-      text: function () { return clean([done.join(" "), fin, inter]); },
-      clear: function () { done = []; fin = ""; inter = ""; }
-    };
-  }
-  function errorWords(code) {
-    var c = String(code || "");
-    if (c === "no-speech" || c === "aborted") return { say: "", fatal: false };
-    if (c === "not-allowed" || c === "service-not-allowed") return { say: SAY.blocked, fatal: true };
-    if (c === "audio-capture") return { say: SAY.nomic, fatal: true };
-    if (c === "network") return { say: SAY.network, fatal: true };
-    if (c === "language-not-supported") return { say: SAY.lang, fatal: true };
-    return { say: SAY.stopped, fatal: true };
-  }
-  /* what to do when the browser's recognition ends by itself: restart, or stop */
-  function nextAfterEnd(s) {
-    if (s.stopping || s.halted) return "done";
-    if (s.elapsed >= LIM.maxSec || s.restarts >= LIM.restartMax) return "full";
-    if (s.quick >= LIM.quickEnds) return "gaveup";
-    return "restart";
-  }
-  function supportOf(w) {
-    w = w || {}; var n = w.navigator || {};
-    return { sr: w.SpeechRecognition || w.webkitSpeechRecognition || null, media: !!(n.mediaDevices && n.mediaDevices.getUserMedia) };
-  }
-  function label(p) { return LABEL[p] || LABEL.listening; }
+    function toBox(w, note, err) { st = "idle"; if (w) env.chat.setInput(join(env.chat.getInput(), w)); emit({ note: note, error: err }); }
+    function fail(msg) { var w = words(); stopAll(); toBox(w, w ? "Your words are in the box." : "", msg); }
+    function timeUp() { var w = words(); stopAll(); toBox(w, w ? "Time limit reached. Your words are in the box. Check them and tap Send." : "", w ? "" : NOHEAR); }
+    function tick() { secs = Math.floor((env.now() - t0) / 1000); if (secs >= MAXSEC) { timeUp(); return; } emit(); }
 
-  var API = { LIM: LIM, SAY: SAY, fmtTime: fmtTime, rms: rms, spectrumBars: spectrumBars, cleanText: cleanText, joinTyped: joinTyped, makeTranscript: makeTranscript, errorWords: errorWords, nextAfterEnd: nextAfterEnd, supportOf: supportOf, label: label };
+    function begin() {
+      var g = gen, r;
+      try { r = new env.Rec(); } catch (e) { fail("Voice typing could not start. Try again."); return; }
+      rec = r; r.lang = env.lang(); r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+      r.onspeechstart = function () { if (g === gen) last = env.now(); };
+      r.onresult = function (e) {
+        if (g !== gen || st !== "listening") return;
+        var f = "", i = "";
+        for (var k = 0; k < e.results.length; k++) { var x = e.results[k], t = (x[0] && x[0].transcript) || ""; if (x.isFinal) f += t + " "; else i += t; }
+        cur = (f + i).trim(); last = env.now(); emit();
+      };
+      r.onerror = function (e) {
+        if (g !== gen || st !== "listening") return;
+        var c = e && e.error;
+        if (c === "aborted" || c === "no-speech") return;                    /* nothing wrong: onend restarts the listening */
+        if (c === "audio-capture" && usedMeter && !retried) {                /* the picture meter and the recogniser can fight over the microphone on some phones: go on without the meter */
+          retried = true; try { env.meter.stop(); } catch (x) {} usedMeter = false; detach(r); rec = null; begin(); return;
+        }
+        if (c === "not-allowed" || c === "service-not-allowed") return fail("The microphone is blocked. Allow it for this site in your browser or phone settings, then try again.");
+        if (c === "network") return fail("Voice typing needs an internet connection.");
+        if (c === "audio-capture") return fail("No microphone was found.");
+        fail("Voice typing stopped. Try again.");
+      };
+      r.onend = function () {                                                /* browsers end a listening session by themselves after a while: keep going, keep the words */
+        if (g !== gen || st !== "listening") return;
+        base = words(); cur = ""; rec = null;
+        if (++restarts > MAXRESTART) return timeUp();
+        begin();
+      };
+      try { r.start(); } catch (e) { fail("Voice typing could not start. Try again."); }
+    }
+
+    S.supported = function () { return !!env.Rec; };
+    S.on = function (fn) { cb = fn || function () {}; };
+    S.state = function () { return st; };
+    S.words = words;
+    S.start = function () {
+      if (!env.Rec) return { error: NOSUP };
+      if (st !== "idle") return { error: "Already listening." };
+      if (env.chat.busy()) return { error: WAIT };
+      st = "listening"; base = cur = ""; secs = 0; restarts = 0; retried = false; last = 0; t0 = env.now();
+      var g = ++gen; stopTick = env.every(tick, 250);
+      var m; try { m = env.meter ? env.meter.start() : false; } catch (e) { m = false; }
+      Promise.resolve(m).then(function (ok) { if (g !== gen || st !== "listening") return; usedMeter = !!ok; begin(); },
+                              function () { if (g !== gen || st !== "listening") return; usedMeter = false; begin(); });
+      emit(); return { ok: true };
+    };
+    S.cancel = function () { if (st !== "listening") return; stopAll(); st = "idle"; base = cur = ""; emit(); };
+    S.send = function () {
+      if (st !== "listening") return { error: "Not listening." };
+      var w = words(); stopAll(); st = "idle";
+      if (!w) { emit({ error: NOHEAR }); return { error: NOHEAR }; }
+      if (env.chat.busy()) { env.chat.setInput(join(env.chat.getInput(), w)); emit({ note: "Your words are in the box." }); return { error: WAIT }; }
+      var text = join(env.chat.getInput(), w); env.chat.setInput(text); env.chat.send(); emit();
+      return { ok: true, text: text };
+    };
+    S.level = function () {
+      if (st !== "listening") return 0;
+      if (usedMeter) { try { return env.meter.level(); } catch (e) { return 0; } }
+      var age = env.now() - last; return last && age < 500 ? 0.65 * (1 - age / 500) : 0.05;          /* no meter: the bars follow when speech is heard */
+    };
+    return S;
+  }
+
+  var API = { make: make, join: join };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
+  if (typeof window === "undefined" || typeof document === "undefined" || !window.sxChat) return;
 
-  var doc = root.document; if (!doc || !doc.getElementById) return;
-  var input = doc.getElementById("cxIn"), send = doc.getElementById("cxSend"), chat = root.sxChat;
-  if (!input || !send || !chat) return;
-  var box = input.closest ? input.closest(".cx-box") : null, row = send.parentNode;
-  if (!box || !row) return;
-
-  /* ---------- look: the site's own variables only ---------- */
-  var CSS = [
-    ".cxv-mic{flex:none;width:42px;height:42px;border-radius:50%;border:2px solid var(--line);background:var(--surface);color:var(--fg);display:grid;place-items:center;padding:0;transition:transform .15s var(--spring),border-color .2s,background .2s}",
-    ".cxv-mic:hover{border-color:var(--sky);background:var(--sky-soft)}.cxv-mic:active{transform:scale(.92)}.cxv-mic[disabled]{opacity:.45}",
-    ".cxv-mic svg,.cxv-x svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}",
-    ".cxv-rec{display:none;align-items:center;gap:10px;min-height:48px}",
-    ".cx-box.cxv-on>:not(.cxv-rec){display:none!important}.cx-box.cxv-on>.cxv-rec{display:flex}.cx-box.cxv-on{border-color:var(--green)}",
-    ".cxv-x{flex:none;width:42px;height:42px;border-radius:50%;border:2px solid var(--line);background:var(--surface);color:var(--fg);display:grid;place-items:center;padding:0}",
-    ".cxv-x:active{background:var(--surface2)}",
-    ".cxv-wave{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:3px;height:40px;overflow:hidden}",
-    ".cxv-wave i{flex:1 1 0;min-width:2px;max-width:6px;height:100%;border-radius:3px;background:var(--green);transform:scaleY(.08);transition:transform .09s linear}",
-    ".cxv-time{flex:none;min-width:38px;text-align:right;font-weight:900;font-variant-numeric:tabular-nums}",
-    ".cxv-ok{flex:none;width:42px;height:42px;border-radius:50%;border:2px solid var(--green);background:var(--green);color:var(--on-green);display:grid;place-items:center;padding:0;box-shadow:0 3px 0 var(--green-d)}",
-    ".cxv-ok:active{transform:translateY(2px);box-shadow:0 0 0 var(--green-d)}.cxv-ok svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}",
-    ".cxv-ov{position:fixed;left:0;right:0;top:0;bottom:var(--cxv-b,0px);z-index:45;overflow:hidden;display:grid;place-items:center;padding:18px;background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}",
-    ".cxv-ov[hidden]{display:none}",
-    ".cxv-card{width:min(420px,100%);max-height:100%;overflow:auto;display:grid;gap:14px;justify-items:center;text-align:center;background:var(--surface);border:2px solid var(--line);border-radius:26px;padding:22px 18px;box-shadow:var(--shadow-lg);animation:rise .4s var(--ease) both}",
-    ".cxv-state{display:flex;align-items:center;gap:9px;font-weight:900;font-size:15px}",
-    ".cxv-dot{width:10px;height:10px;border-radius:50%;background:var(--bad);animation:cxvp 1.2s ease-in-out infinite}",
-    ".cxv-ov.cxv-ph-transcribing .cxv-dot{background:var(--green)}.cxv-ov.cxv-ph-full .cxv-dot,.cxv-ov.cxv-ph-starting .cxv-dot{animation:none;background:var(--muted)}",
-    "@keyframes cxvp{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}",
-    ".cxv-bars{display:flex;align-items:center;justify-content:center;gap:6px;height:84px}",
-    ".cxv-bars i{width:8px;height:100%;border-radius:5px;background:var(--green);transform:scaleY(.1);transition:transform .09s linear}",
-    ".cxv-txt{width:100%;max-height:30vh;overflow:auto;font-weight:700;line-height:1.45;overflow-wrap:anywhere;text-align:left;min-height:2.9em}",
-    ".cxv-txt .f{color:var(--fg)}.cxv-txt .i{color:var(--muted)}",
-    ".cxv-hint{font-size:12px;color:var(--muted);font-weight:700}",
-    ".cxv-note{font-size:13px;font-weight:800;color:var(--bad);padding:4px 6px 0}.cxv-note[hidden]{display:none}",
-    "@media (prefers-reduced-motion:reduce){.cxv-wave i,.cxv-bars i{transition:none}.cxv-dot,.cxv-card{animation:none}}"
-  ].join("\n");
-  var st = doc.createElement("style"); st.textContent = CSS; doc.head.appendChild(st);
-
-  var ICON = {
-    mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
-    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    up: '<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>'
-  };
-  function el(tag, cls, text) { var e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function icon(btn, k) { btn.innerHTML = ICON[k]; }          /* only the fixed icon strings above */
-  function bars(parent, n) { var a = [], i; for (i = 0; i < n; i++) { var b = el("i"); parent.appendChild(b); a.push(b); } return a; }
-
-  var mic = el("button", "cxv-mic"); mic.type = "button"; mic.setAttribute("aria-label", "Voice input"); mic.title = "Voice input"; icon(mic, "mic");
-  row.insertBefore(mic, send);
-  var rec = el("div", "cxv-rec"), bX = el("button", "cxv-x"), wave = el("div", "cxv-wave"), clock = el("span", "cxv-time", "0:00"), bOk = el("button", "cxv-ok");
-  bX.type = "button"; bX.setAttribute("aria-label", "Cancel voice input"); icon(bX, "x");
-  bOk.type = "button"; bOk.setAttribute("aria-label", "Send what I said"); icon(bOk, "up");
-  var waveBars = bars(wave, LIM.wave);
-  rec.appendChild(bX); rec.appendChild(wave); rec.appendChild(clock); rec.appendChild(bOk); box.appendChild(rec);
-  var noteEl = el("div", "cxv-note"); noteEl.hidden = true; noteEl.setAttribute("role", "status"); (box.parentNode || box).appendChild(noteEl);
-  var noteT = 0;
-  function note(msg) { noteEl.textContent = msg || ""; noteEl.hidden = !msg; clearTimeout(noteT); if (msg) noteT = setTimeout(function () { noteEl.hidden = true; }, 8000); }
-
-  /* ---------- the recording ---------- */
-  var active = false, closing = false, phase = "starting", typed = "", tr = makeTranscript();
-  var ov, stateEl, txtEl, ovBars, stream, ac, an, tbuf, fbuf, raf = 0, tick = 0, t0 = 0, frameN = 0;
-  var recog, onEndCb = null, stopT = 0, restarts = 0, quick = 0, startedAt = 0, gotText = false, halted = false, sim = false, fellBack = false, energy = 0, lv = 0, lastWords = 0;
-  var hist = []; for (var h = 0; h < LIM.wave; h++) hist.push(0);
-  var android = /Android/i.test((root.navigator && root.navigator.userAgent) || "");
-
-  function setPhase(p) { phase = p; if (!ov) return; ov.className = "cxv-ov cxv-ph-" + p; stateEl.textContent = label(p); }
-  function paintText() {
-    var p = tr.parts(), f = [p.done, p.fin].filter(Boolean).join(" ");
-    txtEl.textContent = "";
-    if (!f && !p.inter) { txtEl.appendChild(el("span", "i", SAY.say)); return; }
-    if (f) txtEl.appendChild(el("span", "f", f));
-    if (p.inter) txtEl.appendChild(el("span", "i", (f ? " " : "") + p.inter));
-    txtEl.scrollTop = txtEl.scrollHeight;
-  }
-  function paintBars(list, set) { for (var i = 0; i < set.length; i++) set[i].style.transform = "scaleY(" + Math.max(0.08, Math.min(1, list[i] || 0)).toFixed(3) + ")"; }
-  function place() { var r = box.getBoundingClientRect(); doc.documentElement.style.setProperty("--cxv-b", Math.max(0, Math.round((root.innerHeight || 0) - r.top + 8)) + "px"); }
-  function frame() {
-    if (!active) return;
-    var nb = [], i;
-    if (an && !halted) { an.getByteTimeDomainData(tbuf); an.getByteFrequencyData(fbuf); lv = lv * 0.55 + rms(tbuf) * 0.45; nb = spectrumBars(fbuf, LIM.bars); }
-    else if (!halted) { energy *= 0.92; lv = lv * 0.55 + Math.min(1, energy * 0.9 + 0.04 * Math.random()) * 0.45; for (i = 0; i < LIM.bars; i++) nb.push(lv * (0.45 + 0.55 * Math.random())); }
-    else { lv = 0; for (i = 0; i < LIM.bars; i++) nb.push(0); }
-    if ((frameN++ & 1) === 0) { hist.push(lv); hist.shift(); }
-    paintBars(hist, waveBars); if (ovBars) paintBars(nb, ovBars);
-    if (phase === "transcribing" && Date.now() - lastWords > 1400) setPhase("listening");
-    if ((frameN & 15) === 0) place();
-    raf = (root.requestAnimationFrame || function (f) { return setTimeout(f, 33); })(frame);
-  }
-  function openUI() {
-    ov = el("div", "cxv-ov cxv-ph-starting"); ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", "Voice input");
-    var card = el("div", "cxv-card"), s = el("div", "cxv-state"), dot = el("span", "cxv-dot"), bw = el("div", "cxv-bars");
-    stateEl = el("span", "", label("starting")); s.appendChild(dot); s.appendChild(stateEl); stateEl.setAttribute("aria-live", "polite");
-    ovBars = bars(bw, LIM.bars); txtEl = el("div", "cxv-txt");
-    card.appendChild(s); card.appendChild(bw); card.appendChild(txtEl);
-    card.appendChild(el("div", "cxv-hint", "Tap the green arrow to send, or the X to cancel.")); card.appendChild(el("div", "cxv-hint", SAY.privacy));
-    ov.appendChild(card); doc.body.appendChild(ov); paintText(); place();
-    box.classList.add("cxv-on"); mic.disabled = true; clock.textContent = "0:00";
-    try { bOk.focus(); } catch (e) {}
-  }
-  function stopMedia() {
-    try { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
-    try { if (ac && ac.close) ac.close(); } catch (e) {}
-    stream = null; ac = null; an = null;
-  }
-  function stopSR(abort) {
-    var r = recog; recog = null; if (!r) return;
-    r.onresult = r.onerror = r.onend = r.onstart = r.onsoundstart = r.onspeechstart = r.onaudiostart = null;
-    try { if (abort && r.abort) r.abort(); else r.stop(); } catch (e) {}
-  }
-  function teardown() {
-    active = false; closing = false; halted = false; clearInterval(tick); clearTimeout(stopT);
-    if (raf && root.cancelAnimationFrame) root.cancelAnimationFrame(raf); raf = 0;
-    stopSR(true); stopMedia(); onEndCb = null;
-    if (ov && ov.parentNode) ov.parentNode.removeChild(ov); ov = stateEl = txtEl = ovBars = null;
-    box.classList.remove("cxv-on"); mic.disabled = false; doc.documentElement.style.removeProperty("--cxv-b");
-  }
-  function fire() { try { input.dispatchEvent(new root.Event("input", { bubbles: true })); } catch (e) {} }
-  function fail(msg) {
-    var spoken = tr.text(), t = typed; teardown();
-    if (spoken) { input.value = joinTyped(t, spoken); fire(); }          /* words already heard are never lost */
-    note(msg);
-  }
-  function cancel() { if (!active) return; teardown(); try { input.focus({ preventScroll: true }); } catch (e) {} }
-
-  function newSession() {
-    var SR = supportOf(root).sr; if (!SR || !active) return;
-    var r = new SR(); recog = r; tr.begin(); startedAt = Date.now(); gotText = false;
-    r.lang = (chat.voiceLang || (root.navigator && root.navigator.language) || "en-US"); r.interimResults = true; r.maxAlternatives = 1;
-    r.continuous = !android;          /* phones repeat words in continuous mode: there we restart after every pause instead */
-    r.onaudiostart = r.onsoundstart = r.onspeechstart = function () { energy = 1; };
-    r.onresult = function (e) {
-      var list = [], k, res; energy = 1;
-      for (k = 0; k < e.results.length; k++) { res = e.results[k]; list.push({ t: res[0] && res[0].transcript, f: !!res.isFinal }); }
-      tr.update(list); gotText = true; lastWords = Date.now(); if (phase !== "full") setPhase("transcribing"); paintText();
+  /* ---------------- the page ---------------- */
+  var AC = window.AudioContext || window.webkitAudioContext;
+  function makeMeter() {
+    var ctx = null, an = null, stream = null, buf = null, lvl = 0, token = 0;
+    function release() { if (stream) { stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); stream = null; } if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; } an = null; lvl = 0; }
+    return {
+      start: function () {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !AC) return Promise.resolve(false);
+        var my = ++token;
+        return navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+          if (my !== token) { s.getTracks().forEach(function (t) { t.stop(); }); return false; }          /* cancelled while the permission box was open */
+          stream = s; try { ctx = new AC(); an = ctx.createAnalyser(); an.fftSize = 512; ctx.createMediaStreamSource(s).connect(an); buf = new Uint8Array(an.fftSize); } catch (e) { release(); return false; }
+          return true;
+        }, function () { return false; });
+      },
+      level: function () {
+        if (!an) return 0; an.getByteTimeDomainData(buf); var sum = 0;
+        for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
+        lvl = Math.max(Math.min(1, Math.sqrt(sum / buf.length) * 4), lvl * 0.85); return lvl;
+      },
+      stop: function () { token++; release(); }
     };
-    r.onerror = function (e) {
-      var code = e && e.error, w = errorWords(code);
-      if (code === "audio-capture" && an && !fellBack) { fellBack = true; sim = true; stopMedia(); stopSR(true); setTimeout(newSession, 150); return; }          /* the phone gave the microphone to speech only: keep the words, animate the bars from them */
-      if (w.fatal) fail(w.say);
-    };
-    r.onend = function () {
-      if (recog !== r) return; tr.end(); recog = null; paintText();
-      if (onEndCb) { var cb = onEndCb; onEndCb = null; clearTimeout(stopT); cb(); return; }
-      quick = (!gotText && Date.now() - startedAt < LIM.quickMs) ? quick + 1 : 0; restarts++;
-      var next = nextAfterEnd({ stopping: closing, halted: halted, elapsed: (Date.now() - t0) / 1000, restarts: restarts, quick: quick });
-      if (next === "restart") setTimeout(newSession, 120);
-      else if (next === "full") toFull();
-      else if (next === "gaveup") fail(SAY.gaveup);
-    };
-    try { r.start(); } catch (e) { fail(SAY.stopped); }
   }
-  function toFull() { halted = true; clearInterval(tick); stopSR(false); stopMedia(); setPhase("full"); }
-  function begin() {
-    if (!active) return;
-    t0 = Date.now(); tick = setInterval(function () { var s = (Date.now() - t0) / 1000; clock.textContent = fmtTime(s); if (s >= LIM.maxSec && !halted) toFull(); }, 250);
-    setPhase("listening"); raf = (root.requestAnimationFrame || function (f) { return setTimeout(f, 33); })(frame); newSession();
-  }
-  function start() {
-    if (active) return;
-    var sup = supportOf(root);
-    if (!sup.sr) { note(SAY.nosupport); return; }
-    if (chat.busy && chat.busy()) { note(SAY.busy); return; }
-    note(""); active = true; closing = false; halted = false; sim = false; fellBack = false; restarts = 0; quick = 0; energy = 0; lv = 0; frameN = 0; typed = input.value; tr = makeTranscript();
-    for (var h2 = 0; h2 < hist.length; h2++) hist[h2] = 0;
-    openUI(); setPhase("starting");
-    if (!sup.media) { sim = true; begin(); return; }
-    root.navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (s) {
-      if (!active) { try { s.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} return; }
-      stream = s;
-      try {
-        var AC = root.AudioContext || root.webkitAudioContext; ac = new AC(); if (ac.resume) ac.resume();
-        an = ac.createAnalyser(); an.fftSize = 256; ac.createMediaStreamSource(s).connect(an); tbuf = new Uint8Array(an.fftSize); fbuf = new Uint8Array(an.frequencyBinCount);
-      } catch (e) { an = null; sim = true; }
-      begin();
-    }, function (e) {
-      if (!active) return;
-      if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) { fail(SAY.blocked); return; }
-      if (e && e.name === "NotFoundError") { fail(SAY.nomic); return; }
-      sim = true; begin();          /* any other trouble: still try the speech service, with an animated bar */
-    });
-  }
-  function sendNow() {
-    if (!active || closing) return; closing = true;
-    var go = function () {
-      var spoken = tr.text(), t = typed; teardown();
-      if (!cleanText(spoken)) { note(SAY.none); return; }
-      input.value = joinTyped(t, spoken); fire(); chat.send();
-    };
-    if (!recog) { go(); return; }
-    onEndCb = go; stopT = setTimeout(function () { if (onEndCb) { var cb = onEndCb; onEndCb = null; tr.end(); stopSR(true); cb(); } }, LIM.stopWaitMs);
-    try { recog.stop(); } catch (e) { var cb2 = onEndCb; onEndCb = null; clearTimeout(stopT); tr.end(); cb2(); }
-  }
-
-  mic.addEventListener("click", start);
-  bX.addEventListener("click", cancel);
-  bOk.addEventListener("click", sendNow);
-  doc.addEventListener("keydown", function (e) {
-    if (!active) return;
-    if (e.key === "Escape") { e.preventDefault(); cancel(); }
-    else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); }
+  var Rec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  var sx = window.sxChat, input = document.getElementById("cxIn"), sendBtn = document.getElementById("cxSend"), hint = document.getElementById("cxHint"), cx = document.getElementById("cx");
+  if (!input || !sendBtn || !cx) return;
+  var ctl = make({
+    Rec: Rec, meter: makeMeter(), now: function () { return Date.now(); },
+    every: function (fn, ms) { var h = setInterval(fn, ms); return function () { clearInterval(h); }; },
+    lang: function () { return document.documentElement.lang || navigator.language || "en-US"; },
+    chat: {
+      busy: function () { return sx.busy ? sx.busy() : false; }, getInput: function () { return input.value; },
+      setInput: function (t) { input.value = t; input.dispatchEvent(new Event("input", { bubbles: true })); }, send: function () { sx.send(); }
+    }
   });
-  root.addEventListener("hashchange", function () { if (active && root.location.hash !== "#chat") cancel(); });          /* the microphone never stays on in another tab */
-  doc.addEventListener("visibilitychange", function () { if (active && doc.hidden) cancel(); });
-  root.addEventListener("pagehide", function () { if (active) cancel(); });
-  root.addEventListener("resize", function () { if (active) place(); });
+  sx.voiceLevel = ctl.level; sx.voiceState = ctl.state;
 
-  chat.voice = { start: start, send: sendNow, cancel: cancel, active: function () { return active; } };
-})(typeof window !== "undefined" ? window : this);
+  var CSS = [
+    ".cx-mic{flex:none;width:42px;height:42px;border-radius:50%;border:2px solid var(--line);background:var(--surface);color:var(--fg);display:grid;place-items:center;margin-right:6px}",
+    ".cx-mic:active{background:var(--surface2)}",
+    ".cx-mic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}",
+    ".cx-vo{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;justify-content:space-between;background:var(--bg);padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0)}",
+    ".cx-vo[hidden]{display:none}",
+    ".cx-vmid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;min-height:0;text-align:center}",
+    ".cx-vbars{display:flex;align-items:center;justify-content:center;gap:9px;height:110px}",
+    ".cx-vbars i{display:block;width:14px;height:12px;border-radius:8px;background:var(--green);transition:height .08s linear}",
+    ".cx-vwords{margin:0;max-width:560px;max-height:34vh;overflow:auto;font-size:20px;font-weight:800;line-height:1.35;color:var(--fg);overflow-wrap:anywhere}",
+    ".cx-vwords.cx-wait{color:var(--muted)}",
+    ".cx-vnote{margin:0;max-width:420px;font-size:12px;font-weight:700;color:var(--muted)}",
+    ".cx-vbox{display:flex;align-items:center;gap:10px;margin:0 auto 14px;width:100%;max-width:560px;padding:10px;border:2px solid var(--line);border-radius:999px;background:var(--surface)}",
+    ".cx-vbox button{flex:none;border:0;font:inherit;font-weight:800;padding:11px 16px;border-radius:999px}",
+    ".cx-vcancel{background:var(--surface2);color:var(--fg)}",
+    ".cx-vsend{background:var(--green);color:var(--on-green)}",
+    ".cx-vwave{flex:1;display:flex;align-items:center;justify-content:center;gap:3px;height:34px;min-width:0;overflow:hidden}",
+    ".cx-vwave i{display:block;width:4px;height:4px;border-radius:3px;background:var(--muted)}",
+    ".cx-vtime{flex:none;min-width:38px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums;color:var(--fg)}"
+  ].join("\n");
+  var sty = document.createElement("style"); sty.textContent = CSS; document.head.appendChild(sty);
+
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; }
+  var mic = el("button", "cx-mic"); mic.type = "button"; mic.setAttribute("aria-label", "Voice typing");
+  (function () {                                                          /* a fixed icon drawn with the DOM, no HTML strings */
+    var NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), r = document.createElementNS(NS, "rect"), p = document.createElementNS(NS, "path");
+    svg.setAttribute("viewBox", "0 0 24 24"); r.setAttribute("x", "9"); r.setAttribute("y", "3"); r.setAttribute("width", "6"); r.setAttribute("height", "11"); r.setAttribute("rx", "3");
+    p.setAttribute("d", "M5 11a7 7 0 0 0 14 0M12 18v3"); svg.appendChild(r); svg.appendChild(p); mic.appendChild(svg);
+  })();
+  sendBtn.parentNode.insertBefore(mic, sendBtn);
+
+  var ov = el("div", "cx-vo"), mid = el("div", "cx-vmid"), bars = el("div", "cx-vbars"), wordsEl = el("p", "cx-vwords cx-wait", "Listening..."), note = el("p", "cx-vnote", "Voice typing uses your browser's speech service. Your words go into the message box when you tap Send.");
+  var box = el("div", "cx-vbox"), bCancel = el("button", "cx-vcancel", "Cancel"), wave = el("div", "cx-vwave"), timeEl = el("span", "cx-vtime", "0:00"), bSend = el("button", "cx-vsend", "Send");
+  ov.hidden = true; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", "Voice typing"); wordsEl.setAttribute("aria-live", "polite");
+  bCancel.type = bSend.type = "button"; bCancel.setAttribute("aria-label", "Cancel voice typing"); bSend.setAttribute("aria-label", "Send what you said");
+  var B = [], W = [], i;
+  for (i = 0; i < 7; i++) { var b = document.createElement("i"); bars.appendChild(b); B.push(b); }
+  for (i = 0; i < 28; i++) { var w = document.createElement("i"); wave.appendChild(w); W.push(w); }
+  mid.appendChild(bars); mid.appendChild(wordsEl); mid.appendChild(note);
+  box.appendChild(bCancel); box.appendChild(wave); box.appendChild(timeEl); box.appendChild(bSend);
+  ov.appendChild(mid); ov.appendChild(box); document.body.appendChild(ov);
+
+  var raf = 0, hist = [], still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function frame() {
+    var l = ctl.level(); hist.push(l); if (hist.length > W.length) hist.shift();
+    for (var k = 0; k < B.length; k++) { var m = still ? 0.3 : Math.max(0.08, Math.min(1, l * (0.55 + 0.45 * Math.abs(Math.sin(Date.now() / 140 + k * 0.9))))); B[k].style.height = Math.round(12 + m * 98) + "px"; }
+    for (var j = 0; j < W.length; j++) { var h = hist[hist.length - W.length + j]; W[j].style.height = Math.round(4 + (h || 0) * 30) + "px"; }
+    raf = requestAnimationFrame(frame);
+  }
+  function clock(s) { return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60); }
+  var hintTm = null;
+  function say(t) { if (!hint || !t) return; hint.textContent = t; clearTimeout(hintTm); hintTm = setTimeout(function () { hint.textContent = ""; }, 6000); }
+  function show(on) {
+    if (on) { ov.hidden = false; hist = []; cancelAnimationFrame(raf); frame(); bSend.focus(); }
+    else { ov.hidden = true; cancelAnimationFrame(raf); mic.focus(); }
+  }
+  ctl.on(function (s) {
+    if (sx.onVoice) sx.onVoice(s.state);          /* CH10: the cartoon listens too */
+    if (s.state === "listening") { timeEl.textContent = clock(s.secs); wordsEl.textContent = s.words || "Listening..."; wordsEl.className = "cx-vwords" + (s.words ? "" : " cx-wait"); wordsEl.scrollTop = wordsEl.scrollHeight; }
+    else { if (!ov.hidden) show(false); say(s.error || s.note); }
+  });
+  mic.addEventListener("click", function () { var r = ctl.start(); if (r.error) say(r.error); else show(true); });
+  bCancel.addEventListener("click", function () { ctl.cancel(); });
+  bSend.addEventListener("click", function () { var r = ctl.send(); if (r && r.error) say(r.error); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !ov.hidden) ctl.cancel(); });
+  document.addEventListener("visibilitychange", function () { if (document.hidden && ctl.state() === "listening") ctl.cancel(); });          /* the app goes to the background: the microphone is let go */
+})();
