@@ -5,7 +5,7 @@
    Plug-in points for later sections: window.sxChat.setReply(fn) where fn(text) returns a Promise of the answer text; window.sxChat.tools = the empty slot in the composer. */
 (function () {
   "use strict";
-  var OPEN = false;                       /* false = owner only. Set true when the chat brain is ready for subscribers. */
+  var OPEN = true;                        /* false = owner only. Set true when the chat brain is ready for subscribers. */
   var vw = document.getElementById("view-chat"), nb = document.getElementById("navChat");
   if (!vw || !window.SXA) return;
 
@@ -132,7 +132,7 @@
   function allowed() {
     var u; try { u = SXA.user(); } catch (e) { u = null; }
     if (!u || !u.verified) return false;
-    return OPEN ? !!(u.admin || u.active) : !!u.admin;
+    return OPEN ? true : !!u.admin;   /* CH-ALL: every signed-in, verified person */
   }
   function greet() {
     var u; try { u = SXA.user(); } catch (e) { u = null; }

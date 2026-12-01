@@ -27,7 +27,7 @@ U = lambda t: [{'role': 'user', 'content': t}]
 def events(r): return [json.loads(l[5:]) for l in r.get_data(as_text=True).split('\n') if l.startswith('data:')]
 
 r = c.post('/api/chat', json={'messages': U('hi')}); T('signed out is refused (401)', r.status_code == 401)
-st.put('chat_on', '1'); r = post('cat@x.com', U('hi')); T('a person without a plan is refused (402) and nothing is counted', r.status_code == 402 and cm.used(CAT) == 0)
+st.put('chat_on', '1'); r = post('cat@x.com', U('hi')); T('a person without a plan is allowed (chat is for everyone) and the message is counted', r.status_code == 200 and cm.used(CAT) == 1)
 st.put('chat_on', '0'); r = post('amy@x.com', U('hi')); T('switched off: 503 in plain words, nothing counted', r.status_code == 503 and 'off' in r.get_json()['error'] and cm.used(A) == 0)
 st.put('chat_on', '1')
 key = os.environ.pop('ANTHROPIC_API_KEY'); r = post('amy@x.com', U('hi'))
@@ -47,7 +47,7 @@ free(B); r = post('bob@x.com', U('hi')); T('the cap is per person: another perso
 r = post('boss@x.com', U('hi')); T('the owner needs no plan', r.status_code == 200)
 r = c.get('/api/chat/status', headers=H('amy@x.com')); j = r.get_json()
 T('status shows on, allowed, used, cap and never a key', j['on'] is True and j['allowed'] is True and j['used'] == 3 and j['cap'] == 3 and 'sk-' not in json.dumps(j))
-T('status for an unpaid person says allowed false', c.get('/api/chat/status', headers=H('cat@x.com')).get_json()['allowed'] is False)
+T('status for an unpaid person says allowed true', c.get('/api/chat/status', headers=H('cat@x.com')).get_json()['allowed'] is True)
 
 # checks on the conversation itself
 def bad(m): return cm.clean(m)[0] is None
@@ -126,7 +126,7 @@ T('the chat module reads keys only through visionmodel and never prints them', '
 js = open(os.path.join(ROOT, 'static', 'chat_net.js'), encoding='utf-8').read(); chat = open(os.path.join(ROOT, 'static', 'chat.js'), encoding='utf-8').read(); idx = open(os.path.join(ROOT, 'static', 'index.html'), encoding='utf-8').read()
 T('chat_net.js loads after chat_attach.js', '<script src="/static/chat_attach.js"></script><script src="/static/chat_net.js"></script>' in idx)
 T('chat_net.js never uses innerHTML or browser storage and keeps no token', not any(w in js for w in ('innerHTML', 'localStorage', 'sessionStorage', 'document.write')))
-T('chat.js grows one bubble with textContent and the tab stays owner-only', 'live.querySelector(".cx-t").textContent += piece' in chat and 'var OPEN = false;' in chat)
+T('chat.js grows one bubble with textContent and the tab is open to everyone', 'live.querySelector(".cx-t").textContent += piece' in chat and 'var OPEN = true;' in chat)
 T('New chat clears the conversation kept by chat_net.js', 'window.sxChat.onReset()' in chat and 'sxChat.onReset = function' in js)
 
 H_ = r"""
@@ -165,8 +165,10 @@ const ev = o => "data: " + JSON.stringify(o) + "\n\n";
   T("an error after some words keeps the words and appends the error", a2 === "half" && g2.join("") === "half\n\nThe chat stopped." && A.history().length === n2 + 2);
   const nb = mkRes([ev({ t: "no" }) + ev({ t: "reader" }) + ev({ done: true })]); nb.body = null; next = nb; const g3 = [];
   T("no streaming reader: the whole text still works", (await A.reply("z", [], x => g3.push(x))) === "noreader" && g3.join("") === "noreader");
-  const c0 = calls.length; next = mkRes([]); const em = await A.reply("   ", [{ name: "a.png" }], null);
-  T("only an attachment: no request, a plain note (attachments are CH6)", calls.length === c0 && /cannot read attachments/.test(em));
+  const c0 = calls.length; next = mkRes([ev({ t: "seen" }) + ev({ done: true })]); const em = await A.reply("   ", [{ kind: "text", name: "a.txt", text: "hello" }], null);
+  T("only an attachment: CH6 sends it as a question (this was a plain note in CH3)", calls.length === c0 + 1 && em === "seen");
+  next = mkRes([]); const em2 = await A.reply("   ", [], null);
+  T("nothing typed and nothing attached: no request, a plain note", calls.length === c0 + 1 && /Type your question/.test(em2));
   next = mkRes([ev({ done: true })]); msg = ""; try { await A.reply("q"); } catch (e) { msg = e.message; }
   T("an empty stream throws a plain line", /no answer/.test(msg));
   A.reset(); for (let i = 0; i < 15; i++) { next = mkRes([ev({ t: "a" + i }) + ev({ done: true })]); await A.reply("q" + i); }

@@ -8,7 +8,7 @@ T('nav button for chat exists and starts hidden', re.search(r'<button data-go="c
 T('view-chat section exists', 'id="view-chat"' in idx)
 T('chat is a known view and a signed-in-only route', '"connect","chat"' in idx and 'connect|chat|' in idx)
 T('chat.js is loaded by the page', '/static/chat.js' in idx)
-T('tab is owner-only until OPEN is switched on', 'var OPEN = false;' in js and 'u.admin' in js)
+T('tab is open to every signed-in verified person (OPEN = true)', 'var OPEN = true;' in js and 'u.verified' in js and 'return OPEN ? true' in js)
 T('messages are written with textContent, never innerHTML from the person', 'm.className' in js and 't.textContent = text' in js and 'innerHTML = text' not in js)
 T('plug-in points for later sections are there', 'setReply' in js and 'tools: tools' in js)
 T('uses site colour variables, no hard-coded brand colours', 'var(--green)' in js and 'var(--surface)' in js and not re.search(r'#[0-9a-fA-F]{6}', js))

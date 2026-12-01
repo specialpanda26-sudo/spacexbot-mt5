@@ -686,14 +686,16 @@ def screen_read(u):
 @need(verified=True)
 def chat_status(u):
     """CH3: is the chat on, may this person use it, how many messages are left today. Never shows a key."""
-    return jsonify(chatmodel.status(u['uid'], bool(u['active']), bool(u.get('admin'))))          # CH5: the owner also sees the day's totals (numbers only)
+    return jsonify(chatmodel.status(u['uid'], True, bool(u.get('admin'))))          # CH5: the owner also sees the day's totals (numbers only)
 
 @app.post('/api/chat')
 @need(verified=True)
 def chat_send(u):
     """CH3: the typed conversation in, the answer streamed back as server-sent events ({t} pieces, then {done}). Paid plans only, daily cap, nothing stored but a count."""
-    if (request.content_length or 0) > chatmodel.MAX_BODY: return jsonify(error='That message is too long.'), 413
-    code, out = chatmodel.prepare(u['uid'], bool(u['active']), _j())
+    if (request.content_length or 0) > chatmodel.MAX_BODY_ATT: return jsonify(error='That message is too long.'), 413
+    j = _j()          # CH6: a big body is allowed only when pictures or a PDF come with it
+    if (request.content_length or 0) > chatmodel.MAX_BODY and not (j.get('pdfs') or j.get('images')): return jsonify(error='That message is too long.'), 413
+    code, out = chatmodel.prepare(u['uid'], True, j)
     if code != 200: return jsonify(error=out), code
     return Response(stream_with_context(chatmodel.sse(out)), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
 
