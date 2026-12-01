@@ -4,7 +4,7 @@
    The token comes from SXA.token(); nothing is kept in storage. Answers are written with textContent in chat.js, never as HTML. */
 (function () {
   "use strict";
-  var MAXH = 20, hist = [];
+  var MAXH = 20, MAXF = 40, hist = [], full = [];          /* CH8: full = the whole typed conversation (up to 40) that is saved; hist = the last 20 the model gets */
   var LIM = { docs: 3, images: 3, pdfs: 1, pdfBytes: 6000000, long: 1280 };          /* CH6: same numbers as backend/chatattach.py and chatfence.py */
   var H = {};                                                                          /* CH6: the two browser helpers; tests replace them */
 
@@ -69,7 +69,12 @@
     return { events: ev, rest: rest };
   }
   function trim(h) { return h.length > MAXH ? h.slice(h.length - MAXH) : h; }
-  function remember(user, answer) { hist = trim(hist.concat([{ role: "user", content: user }, { role: "assistant", content: answer }])); }
+  function remember(user, answer) {
+    hist = trim(hist.concat([{ role: "user", content: user }, { role: "assistant", content: answer }]));
+    full = full.concat([{ role: "user", content: user }, { role: "assistant", content: answer }]); if (full.length > MAXF) full = full.slice(full.length - MAXF);          /* CH8 */
+    if (typeof window !== "undefined" && window.sxChat && window.sxChat.saved) window.sxChat.saved(full.slice());          /* CH8: save after a finished answer */
+  }
+  function setHist(msgs) { full = (msgs || []).filter(function (m) { return m && typeof m.content === "string" && (m.role === "user" || m.role === "assistant"); }).map(function (m) { return { role: m.role, content: m.content }; }).slice(-MAXF); hist = trim(full.slice()); }          /* CH8: an opened saved chat */
   function failWords(status, j) {
     if (j && j.error) return j.error;
     if (status === 401) return "Sign in again to use the chat.";
@@ -110,10 +115,11 @@
     });
   }
 
-  var API = { parseSSE: parseSSE, reply: reply, payload: payload, H: H, LIM: LIM, history: function () { return hist.slice(); }, reset: function () { hist = []; }, MAXH: MAXH };
+  var API = { parseSSE: parseSSE, reply: reply, payload: payload, H: H, LIM: LIM, history: function () { return hist.slice(); }, full: function () { return full.slice(); }, setHist: setHist, reset: function () { hist = []; full = []; }, MAXH: MAXH, MAXF: MAXF };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof window !== "undefined" && window.sxChat && window.SXA) {
     window.sxChat.setReply(reply);
-    window.sxChat.onReset = function () { hist = []; };
+    window.sxChat.onReset = function () { hist = []; full = []; };
+    window.sxChat.history = function () { return full.slice(); }; window.sxChat.setHist = setHist;          /* CH8 */
   }
 })();

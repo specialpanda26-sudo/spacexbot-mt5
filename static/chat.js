@@ -147,5 +147,5 @@
   gate(); setInterval(gate, 1500);
   window.addEventListener("hashchange", function () { if (location.hash === "#chat") { gate(); setTimeout(function () { try { input.focus({ preventScroll: true }); } catch (e) {} }, 400); } });
 
-  window.sxChat = { add: add, send: submit, reset: reset, refresh: refresh, tools: tools, setReply: function (fn) { replyFn = typeof fn === "function" ? fn : null; } };
+  window.sxChat = { add: add, send: submit, reset: reset, refresh: refresh, tools: tools, busy: function () { return BUSY; },          /* CH8 */ setReply: function (fn) { replyFn = typeof fn === "function" ? fn : null; } };
 })();
