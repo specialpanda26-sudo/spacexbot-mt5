@@ -1,204 +1,119 @@
-/* CH9: voice input for the chat. A microphone button next to Send opens a voice box: beeping bars in the centre, your words as you speak,
-   a timer, a small live waveform, Cancel and Send. Free: it uses the browser's own speech recognition (no server, no key, no cost).
-   The words are only typed into the message box and sent like typed words: nothing here calls our server. The browser's speech service may process the sound
-   (the box says so). The microphone is released the moment you tap Cancel or Send, or when it stops.
-   The controller (make) has no page code in it, so node tests can run it with fakes. Words are written with textContent, never as HTML.
-   CH10 will move the cartoon with window.sxChat.voiceLevel(); CH11 adds spoken replies; CH15 adds the Android microphone permission. */
+/* CH11 (part 1): voice replies. The chat can read an answer aloud with the phone's own browser voice (speechSynthesis): free, nothing is sent anywhere, no key.
+   Two ways: a Listen button under each answer, and a switch in the composer ("Read answers aloud", OFF until the person turns it on; remembered on this device only).
+   Long answers are read in short pieces (some browsers stop in the middle of one long piece); markdown signs, code and links are not read out; Swahili text picks a Swahili voice when the phone has one.
+   Any new message, New chat, leaving the Chat tab or hiding the page stops the voice. Hands-free (listen, send, speak, listen again) is part 2 and needs the microphone from CH9.
+   window.sxVoice = { speak(text), stop(), state(), listen(fn), auto(bool) } is the plug-in point for CH10 (the talking cartoon) and CH11 part 2. */
 (function () {
   "use strict";
-  var WAIT = "Wait for the answer to finish first.";
-  var NOSUP = "Voice typing is not available here. Use the microphone on your keyboard instead.";
-  var NOHEAR = "I did not hear anything. Try again.";
+  var MAXCHUNK = 180, SPEAK_MAX = 2000, KEY = "sx_chat_speak";
+  var SW = ["na", "ya", "wa", "kwa", "ni", "hii", "hiyo", "sana", "habari", "asante", "tafadhali", "kuna", "siku", "biashara", "faida", "hasara", "weka", "nini", "vipi", "gani", "yangu", "wako", "wewe", "mimi", "sijui", "unaweza", "naomba", "kwamba", "lakini", "pia", "kama", "hapa", "leo", "kesho", "jana", "pesa", "ndiyo", "hapana", "sawa"];
 
-  function join(a, b) { a = String(a || "").trim(); return (a ? a + " " : "") + b; }
-
-  function make(env) {
-    var MAXSEC = env.maxSec || 120, MAXRESTART = 30;
-    var S = {}, st = "idle", rec = null, base = "", cur = "", secs = 0, t0 = 0, stopTick = null, restarts = 0, usedMeter = false, retried = false, last = 0, gen = 0, cb = function () {};
-    function words() { return (base + " " + cur).replace(/\s+/g, " ").trim(); }
-    function emit(x) { x = x || {}; cb({ state: st, secs: secs, words: words(), error: x.error || "", note: x.note || "" }); }
-    function detach(r) { if (r) { r.onresult = r.onerror = r.onend = r.onspeechstart = null; } }
-    function stopAll() {
-      gen++;
-      if (stopTick) { stopTick(); stopTick = null; }
-      var r = rec; rec = null; detach(r); if (r) { try { r.abort(); } catch (e) {} }
-      if (env.meter) { try { env.meter.stop(); } catch (e) {} }
-      usedMeter = false;
-    }
-    function toBox(w, note, err) { st = "idle"; if (w) env.chat.setInput(join(env.chat.getInput(), w)); emit({ note: note, error: err }); }
-    function fail(msg) { var w = words(); stopAll(); toBox(w, w ? "Your words are in the box." : "", msg); }
-    function timeUp() { var w = words(); stopAll(); toBox(w, w ? "Time limit reached. Your words are in the box. Check them and tap Send." : "", w ? "" : NOHEAR); }
-    function tick() { secs = Math.floor((env.now() - t0) / 1000); if (secs >= MAXSEC) { timeUp(); return; } emit(); }
-
-    function begin() {
-      var g = gen, r;
-      try { r = new env.Rec(); } catch (e) { fail("Voice typing could not start. Try again."); return; }
-      rec = r; r.lang = env.lang(); r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
-      r.onspeechstart = function () { if (g === gen) last = env.now(); };
-      r.onresult = function (e) {
-        if (g !== gen || st !== "listening") return;
-        var f = "", i = "";
-        for (var k = 0; k < e.results.length; k++) { var x = e.results[k], t = (x[0] && x[0].transcript) || ""; if (x.isFinal) f += t + " "; else i += t; }
-        cur = (f + i).trim(); last = env.now(); emit();
-      };
-      r.onerror = function (e) {
-        if (g !== gen || st !== "listening") return;
-        var c = e && e.error;
-        if (c === "aborted" || c === "no-speech") return;                    /* nothing wrong: onend restarts the listening */
-        if (c === "audio-capture" && usedMeter && !retried) {                /* the picture meter and the recogniser can fight over the microphone on some phones: go on without the meter */
-          retried = true; try { env.meter.stop(); } catch (x) {} usedMeter = false; detach(r); rec = null; begin(); return;
-        }
-        if (c === "not-allowed" || c === "service-not-allowed") return fail("The microphone is blocked. Allow it for this site in your browser or phone settings, then try again.");
-        if (c === "network") return fail("Voice typing needs an internet connection.");
-        if (c === "audio-capture") return fail("No microphone was found.");
-        fail("Voice typing stopped. Try again.");
-      };
-      r.onend = function () {                                                /* browsers end a listening session by themselves after a while: keep going, keep the words */
-        if (g !== gen || st !== "listening") return;
-        base = words(); cur = ""; rec = null;
-        if (++restarts > MAXRESTART) return timeUp();
-        begin();
-      };
-      try { r.start(); } catch (e) { fail("Voice typing could not start. Try again."); }
-    }
-
-    S.supported = function () { return !!env.Rec; };
-    S.on = function (fn) { cb = fn || function () {}; };
-    S.state = function () { return st; };
-    S.words = words;
-    S.start = function () {
-      if (!env.Rec) return { error: NOSUP };
-      if (st !== "idle") return { error: "Already listening." };
-      if (env.chat.busy()) return { error: WAIT };
-      st = "listening"; base = cur = ""; secs = 0; restarts = 0; retried = false; last = 0; t0 = env.now();
-      var g = ++gen; stopTick = env.every(tick, 250);
-      var m; try { m = env.meter ? env.meter.start() : false; } catch (e) { m = false; }
-      Promise.resolve(m).then(function (ok) { if (g !== gen || st !== "listening") return; usedMeter = !!ok; begin(); },
-                              function () { if (g !== gen || st !== "listening") return; usedMeter = false; begin(); });
-      emit(); return { ok: true };
-    };
-    S.cancel = function () { if (st !== "listening") return; stopAll(); st = "idle"; base = cur = ""; emit(); };
-    S.send = function () {
-      if (st !== "listening") return { error: "Not listening." };
-      var w = words(); stopAll(); st = "idle";
-      if (!w) { emit({ error: NOHEAR }); return { error: NOHEAR }; }
-      if (env.chat.busy()) { env.chat.setInput(join(env.chat.getInput(), w)); emit({ note: "Your words are in the box." }); return { error: WAIT }; }
-      var text = join(env.chat.getInput(), w); env.chat.setInput(text); env.chat.send(); emit();
-      return { ok: true, text: text };
-    };
-    S.level = function () {
-      if (st !== "listening") return 0;
-      if (usedMeter) { try { return env.meter.level(); } catch (e) { return 0; } }
-      var age = env.now() - last; return last && age < 500 ? 0.65 * (1 - age / 500) : 0.05;          /* no meter: the bars follow when speech is heard */
-    };
-    return S;
+  /* the words that will be read: no markdown signs, no code, no links */
+  function clean(text) {
+    var s = String(text == null ? "" : text);
+    s = s.replace(/```[\s\S]*?```/g, " ").replace(/`([^`]*)`/g, "$1").replace(/https?:\/\/\S+/gi, " ");
+    s = s.replace(/^\s{0,3}#{1,6}\s*/gm, "").replace(/^\s*[-*\u2022]\s+/gm, "").replace(/[*_~#>|]+/g, " ");
+    return s.replace(/\s+/g, " ").trim();
+  }
+  /* short pieces for the voice: at sentence ends first, then at commas, then at spaces; no word is lost or cut */
+  function chunk(text, max) {
+    max = max || MAXCHUNK; var out = [], t = String(text || "").trim(); if (!t) return out;
+    var parts = t.match(/[^.!?\n]+[.!?]*\s*/g) || [t];
+    parts.forEach(function (p) {
+      p = p.trim(); if (!p) return;
+      while (p.length > max) {
+        var cut = p.lastIndexOf(", ", max); if (cut < max * 0.4) cut = p.lastIndexOf(" ", max); if (cut < 1) cut = max;
+        out.push(p.slice(0, cut + 1).trim()); p = p.slice(cut + 1).trim();
+      }
+      if (p) out.push(p);
+    });
+    return out.filter(Boolean);
+  }
+  function limit(text) { var s = String(text || ""); if (s.length <= SPEAK_MAX) return s; var c = s.lastIndexOf(" ", SPEAK_MAX); return s.slice(0, c > 0 ? c : SPEAK_MAX); }
+  /* "sw" when the words are clearly Swahili, else "en" */
+  function lang(text) {
+    var w = String(text || "").toLowerCase().match(/[a-z']+/g) || []; if (w.length < 3) return "en";
+    var n = 0; w.forEach(function (x) { if (SW.indexOf(x) >= 0) n++; });
+    return n >= 2 && n / w.length >= 0.12 ? "sw" : "en";
+  }
+  /* the best voice for a language, or null (then the phone's default voice is used) */
+  function pickVoice(voices, lg) {
+    var best = null; (voices || []).forEach(function (v) {
+      if (!v || String(v.lang || "").toLowerCase().indexOf(lg) !== 0) return;
+      if (!best || (v.localService && !best.localService)) best = v;
+    });
+    return best;
   }
 
-  var API = { make: make, join: join };
+  /* the player: one thing is read at a time; stop() and a newer speak() make every old piece harmless */
+  function makeVoice(synth, Utter) {
+    var st = "idle", gen = 0, q = [], voice = null, ls = [], api = { auto: false };
+    function set(s) { if (st === s) return; st = s; ls.slice().forEach(function (f) { try { f(s); } catch (e) {} }); }
+    function next(g) {
+      if (g !== gen) return;
+      if (!q.length) { set("idle"); return; }
+      var u = new Utter(q.shift()); if (voice) { u.voice = voice; u.lang = voice.lang; } u.rate = 1;
+      u.onend = function () { next(g); };
+      u.onerror = function () { if (g === gen) { q = []; set("idle"); } };
+      try { synth.speak(u); } catch (e) { q = []; set("idle"); }
+    }
+    api.speak = function (text) {
+      api.stop();
+      var parts = chunk(limit(clean(text))); if (!parts.length) return false;
+      var lg = lang(text); try { voice = pickVoice(synth.getVoices(), lg); } catch (e) { voice = null; }
+      gen++; q = parts; set("talking"); next(gen); return true;
+    };
+    api.stop = function () { gen++; q = []; try { synth.cancel(); } catch (e) {} set("idle"); };
+    api.answer = function (text) { if (api.auto) return api.speak(text); return false; };
+    api.unlock = function () { try { var u = new Utter(" "); u.volume = 0; synth.speak(u); } catch (e) {} };          /* a tap lets the phone speak later without a tap */
+    api.state = function () { return st; };
+    api.listen = function (f) { if (typeof f === "function") ls.push(f); };
+    return api;
+  }
+
+  var API = { clean: clean, chunk: chunk, limit: limit, lang: lang, pickVoice: pickVoice, makeVoice: makeVoice, SPEAK_MAX: SPEAK_MAX, MAXCHUNK: MAXCHUNK };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
-  if (typeof window === "undefined" || typeof document === "undefined" || !window.sxChat) return;
-
-  /* ---------------- the page ---------------- */
-  var AC = window.AudioContext || window.webkitAudioContext;
-  function makeMeter() {
-    var ctx = null, an = null, stream = null, buf = null, lvl = 0, token = 0;
-    function release() { if (stream) { stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); stream = null; } if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; } an = null; lvl = 0; }
-    return {
-      start: function () {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !AC) return Promise.resolve(false);
-        var my = ++token;
-        return navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
-          if (my !== token) { s.getTracks().forEach(function (t) { t.stop(); }); return false; }          /* cancelled while the permission box was open */
-          stream = s; try { ctx = new AC(); an = ctx.createAnalyser(); an.fftSize = 512; ctx.createMediaStreamSource(s).connect(an); buf = new Uint8Array(an.fftSize); } catch (e) { release(); return false; }
-          return true;
-        }, function () { return false; });
-      },
-      level: function () {
-        if (!an) return 0; an.getByteTimeDomainData(buf); var sum = 0;
-        for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
-        lvl = Math.max(Math.min(1, Math.sqrt(sum / buf.length) * 4), lvl * 0.85); return lvl;
-      },
-      stop: function () { token++; release(); }
-    };
-  }
-  var Rec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
-  var sx = window.sxChat, input = document.getElementById("cxIn"), sendBtn = document.getElementById("cxSend"), hint = document.getElementById("cxHint"), cx = document.getElementById("cx");
-  if (!input || !sendBtn || !cx) return;
-  var ctl = make({
-    Rec: Rec, meter: makeMeter(), now: function () { return Date.now(); },
-    every: function (fn, ms) { var h = setInterval(fn, ms); return function () { clearInterval(h); }; },
-    lang: function () { return document.documentElement.lang || navigator.language || "en-US"; },
-    chat: {
-      busy: function () { return sx.busy ? sx.busy() : false; }, getInput: function () { return input.value; },
-      setInput: function (t) { input.value = t; input.dispatchEvent(new Event("input", { bubbles: true })); }, send: function () { sx.send(); }
-    }
-  });
-  sx.voiceLevel = ctl.level; sx.voiceState = ctl.state;
+  if (typeof window === "undefined" || !window.sxChat || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
 
   var CSS = [
-    ".cx-mic{flex:none;width:42px;height:42px;border-radius:50%;border:2px solid var(--line);background:var(--surface);color:var(--fg);display:grid;place-items:center;margin-right:6px}",
-    ".cx-mic:active{background:var(--surface2)}",
-    ".cx-mic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}",
-    ".cx-vo{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;justify-content:space-between;background:var(--bg);padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0)}",
-    ".cx-vo[hidden]{display:none}",
-    ".cx-vmid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;min-height:0;text-align:center}",
-    ".cx-vbars{display:flex;align-items:center;justify-content:center;gap:9px;height:110px}",
-    ".cx-vbars i{display:block;width:14px;height:12px;border-radius:8px;background:var(--green);transition:height .08s linear}",
-    ".cx-vwords{margin:0;max-width:560px;max-height:34vh;overflow:auto;font-size:20px;font-weight:800;line-height:1.35;color:var(--fg);overflow-wrap:anywhere}",
-    ".cx-vwords.cx-wait{color:var(--muted)}",
-    ".cx-vnote{margin:0;max-width:420px;font-size:12px;font-weight:700;color:var(--muted)}",
-    ".cx-vbox{display:flex;align-items:center;gap:10px;margin:0 auto 14px;width:100%;max-width:560px;padding:10px;border:2px solid var(--line);border-radius:999px;background:var(--surface)}",
-    ".cx-vbox button{flex:none;border:0;font:inherit;font-weight:800;padding:11px 16px;border-radius:999px}",
-    ".cx-vcancel{background:var(--surface2);color:var(--fg)}",
-    ".cx-vsend{background:var(--green);color:var(--on-green)}",
-    ".cx-vwave{flex:1;display:flex;align-items:center;justify-content:center;gap:3px;height:34px;min-width:0;overflow:hidden}",
-    ".cx-vwave i{display:block;width:4px;height:4px;border-radius:3px;background:var(--muted)}",
-    ".cx-vtime{flex:none;min-width:38px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums;color:var(--fg)}"
+    ".cx-spk{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid var(--line);background:var(--surface2);color:var(--muted);display:grid;place-items:center;padding:0}",
+    ".cx-spk[aria-pressed=true]{border-color:var(--green);background:var(--green-soft);color:var(--fg)}",
+    ".cx-spk svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}",
+    ".cx-listen{display:block;width:fit-content;margin-top:8px;border:2px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:4px 12px;font:inherit;font-size:13px;font-weight:800}"
   ].join("\n");
-  var sty = document.createElement("style"); sty.textContent = CSS; document.head.appendChild(sty);
+  var S = document.createElement("style"); S.textContent = CSS; document.head.appendChild(S);
 
-  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; }
-  var mic = el("button", "cx-mic"); mic.type = "button"; mic.setAttribute("aria-label", "Voice typing");
-  (function () {                                                          /* a fixed icon drawn with the DOM, no HTML strings */
-    var NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), r = document.createElementNS(NS, "rect"), p = document.createElementNS(NS, "path");
-    svg.setAttribute("viewBox", "0 0 24 24"); r.setAttribute("x", "9"); r.setAttribute("y", "3"); r.setAttribute("width", "6"); r.setAttribute("height", "11"); r.setAttribute("rx", "3");
-    p.setAttribute("d", "M5 11a7 7 0 0 0 14 0M12 18v3"); svg.appendChild(r); svg.appendChild(p); mic.appendChild(svg);
-  })();
-  sendBtn.parentNode.insertBefore(mic, sendBtn);
+  var voice = makeVoice(window.speechSynthesis, window.SpeechSynthesisUtterance), active = null, btns = [];
+  try { voice.auto = window.localStorage.getItem(KEY) === "1"; } catch (e) { voice.auto = false; }          /* OFF unless the person turned it on */
+  voice.listen(function (s) { btns.forEach(function (b) { b.textContent = (s === "talking" && b === active) ? "Stop" : "Listen"; }); try { window.dispatchEvent(new CustomEvent("sxvoice", { detail: { state: s } })); } catch (e) {} });
 
-  var ov = el("div", "cx-vo"), mid = el("div", "cx-vmid"), bars = el("div", "cx-vbars"), wordsEl = el("p", "cx-vwords cx-wait", "Listening..."), note = el("p", "cx-vnote", "Voice typing uses your browser's speech service. Your words go into the message box when you tap Send.");
-  var box = el("div", "cx-vbox"), bCancel = el("button", "cx-vcancel", "Cancel"), wave = el("div", "cx-vwave"), timeEl = el("span", "cx-vtime", "0:00"), bSend = el("button", "cx-vsend", "Send");
-  ov.hidden = true; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", "Voice typing"); wordsEl.setAttribute("aria-live", "polite");
-  bCancel.type = bSend.type = "button"; bCancel.setAttribute("aria-label", "Cancel voice typing"); bSend.setAttribute("aria-label", "Send what you said");
-  var B = [], W = [], i;
-  for (i = 0; i < 7; i++) { var b = document.createElement("i"); bars.appendChild(b); B.push(b); }
-  for (i = 0; i < 28; i++) { var w = document.createElement("i"); wave.appendChild(w); W.push(w); }
-  mid.appendChild(bars); mid.appendChild(wordsEl); mid.appendChild(note);
-  box.appendChild(bCancel); box.appendChild(wave); box.appendChild(timeEl); box.appendChild(bSend);
-  ov.appendChild(mid); ov.appendChild(box); document.body.appendChild(ov);
-
-  var raf = 0, hist = [], still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function frame() {
-    var l = ctl.level(); hist.push(l); if (hist.length > W.length) hist.shift();
-    for (var k = 0; k < B.length; k++) { var m = still ? 0.3 : Math.max(0.08, Math.min(1, l * (0.55 + 0.45 * Math.abs(Math.sin(Date.now() / 140 + k * 0.9))))); B[k].style.height = Math.round(12 + m * 98) + "px"; }
-    for (var j = 0; j < W.length; j++) { var h = hist[hist.length - W.length + j]; W[j].style.height = Math.round(4 + (h || 0) * 30) + "px"; }
-    raf = requestAnimationFrame(frame);
-  }
-  function clock(s) { return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60); }
-  var hintTm = null;
-  function say(t) { if (!hint || !t) return; hint.textContent = t; clearTimeout(hintTm); hintTm = setTimeout(function () { hint.textContent = ""; }, 6000); }
-  function show(on) {
-    if (on) { ov.hidden = false; hist = []; cancelAnimationFrame(raf); frame(); bSend.focus(); }
-    else { ov.hidden = true; cancelAnimationFrame(raf); mic.focus(); }
-  }
-  ctl.on(function (s) {
-    if (sx.onVoice) sx.onVoice(s.state);          /* CH10: the cartoon listens too */
-    if (s.state === "listening") { timeEl.textContent = clock(s.secs); wordsEl.textContent = s.words || "Listening..."; wordsEl.className = "cx-vwords" + (s.words ? "" : " cx-wait"); wordsEl.scrollTop = wordsEl.scrollHeight; }
-    else { if (!ov.hidden) show(false); say(s.error || s.note); }
+  var tg = document.createElement("button"); tg.type = "button"; tg.className = "cx-spk";
+  var NS = "http://www.w3.org/2000/svg", sv = document.createElementNS(NS, "svg"); sv.setAttribute("viewBox", "0 0 24 24"); sv.setAttribute("aria-hidden", "true");
+  ["M4 9v6h4l5 4V5L8 9H4z", "M16.5 8.5a5 5 0 0 1 0 7"].forEach(function (d) { var pa = document.createElementNS(NS, "path"); pa.setAttribute("d", d); sv.appendChild(pa); }); tg.appendChild(sv);
+  function paint() { var w = voice.auto ? "Read answers aloud: on" : "Read answers aloud: off"; tg.setAttribute("aria-pressed", voice.auto ? "true" : "false"); tg.setAttribute("aria-label", w); tg.title = w; }
+  tg.addEventListener("click", function () {
+    voice.auto = !voice.auto; try { window.localStorage.setItem(KEY, voice.auto ? "1" : "0"); } catch (e) {}
+    if (voice.auto) voice.unlock(); else voice.stop();
+    paint();
   });
-  mic.addEventListener("click", function () { var r = ctl.start(); if (r.error) say(r.error); else show(true); });
-  bCancel.addEventListener("click", function () { ctl.cancel(); });
-  bSend.addEventListener("click", function () { var r = ctl.send(); if (r && r.error) say(r.error); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !ov.hidden) ctl.cancel(); });
-  document.addEventListener("visibilitychange", function () { if (document.hidden && ctl.state() === "listening") ctl.cancel(); });          /* the app goes to the background: the microphone is let go */
+  paint();
+  var tools = window.sxChat.tools; if (tools) tools.appendChild(tg);
+
+  var vw = document.getElementById("view-chat");
+  if (vw) vw.addEventListener("pointerdown", function () { voice.unlock(); }, { once: true, capture: true });          /* the first tap in the chat prepares the voice */
+
+  function addListen(msg, text) {
+    var t = msg && msg.querySelector && msg.querySelector(".cx-t"); if (!t || !clean(text)) return;
+    var b = document.createElement("button"); b.type = "button"; b.className = "cx-listen"; b.textContent = "Listen"; btns.push(b);
+    b.addEventListener("click", function () { if (voice.state() === "talking" && active === b) { voice.stop(); return; } active = b; voice.speak(text); });
+    t.appendChild(b);
+  }
+  window.sxChat.onAnswer = function (msg, text) { addListen(msg, text); if (voice.auto) { active = null; voice.speak(text); } };          /* chat.js calls this when an answer is complete */
+  window.sxChat.onSend = function () { voice.stop(); };
+  var prev = window.sxChat.onReset; window.sxChat.onReset = function () { if (typeof prev === "function") prev(); voice.stop(); btns = []; };
+  window.addEventListener("hashchange", function () { if (location.hash !== "#chat") voice.stop(); });
+  window.addEventListener("pagehide", function () { voice.stop(); });
+  document.addEventListener("visibilitychange", function () { if (document.hidden) voice.stop(); });
+
+  window.sxVoice = { speak: function (t) { return voice.speak(t); }, stop: voice.stop, state: voice.state, listen: voice.listen, auto: function (on) { if (on === undefined) return voice.auto; voice.auto = !!on; paint(); return voice.auto; } };
 })();

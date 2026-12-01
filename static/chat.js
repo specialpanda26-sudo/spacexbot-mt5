@@ -109,13 +109,13 @@
     input.value = ""; fit();
     if (window.sxChat && window.sxChat.clearFiles) window.sxChat.clearFiles();          /* CH2: the chips leave the box when the message goes */
     refresh();
-    add("me", text, fl); BUSY = true; refresh();
-    var wait = thinking(), live = null; phase("thinking");          /* CH10: after the waiting bubble exists, so its avatar is the one that sways */          /* CH3: a reply may stream: onChunk(piece) grows ONE bubble as the words arrive */
+    add("me", text, fl); BUSY = true; refresh(); var bad = false; if (window.sxChat && window.sxChat.onSend) window.sxChat.onSend();          /* CH11: a new message stops the voice; bad = the reply failed */ if (window.sxChat && window.sxChat.onSend) window.sxChat.onSend();          /* CH11: a new message stops the voice */
+    var wait = thinking(), live = null, bad = false;          /* CH11: bad = the reply failed (nothing is read aloud) */ phase("thinking");          /* CH10: after the waiting bubble exists, so its avatar is the one that sways */          /* CH3: a reply may stream: onChunk(piece) grows ONE bubble as the words arrive */
     var onChunk = function (piece) { if (!live) { wait.remove(); live = add("bot", ""); phase("talking"); } live.querySelector(".cx-t").textContent += piece; toBottom(); };
     Promise.resolve().then(function () { return (replyFn || placeholder)(text, fl, onChunk); })
       .then(function (ans) { if (live) return; wait.remove(); add("bot", ans || "I have no answer for that yet."); },
-            function (e) { var msg = (e && e.message) || "Something went wrong. Try again in a moment."; if (live) { live.querySelector(".cx-t").textContent += "\n\n" + msg; return; } wait.remove(); add("bot", msg); })
-      .then(function () { BUSY = false; refresh(); phase("idle"); });
+            function (e) { bad = true; var msg = (e && e.message) || "Something went wrong. Try again in a moment."; if (live) { live.querySelector(".cx-t").textContent += "\n\n" + msg; return; } wait.remove(); add("bot", msg); })
+      .then(function () { BUSY = false; refresh(); phase("idle"); if (window.sxChat && window.sxChat.onDone) window.sxChat.onDone(!bad && !!live, live, live ? live.querySelector(".cx-t").textContent : ""); });          /* CH11: an answer is finished (after the cartoon is idle, so reading it aloud can make it talk again) */
   }
   function fit() { input.style.height = "auto"; input.style.height = Math.min(180, input.scrollHeight) + "px"; }
   function files() { return (window.sxChat && window.sxChat.files) || []; }          /* CH2 */

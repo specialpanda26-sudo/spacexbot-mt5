@@ -45,4 +45,14 @@ Do these in order after a Render deploy. Tick each one. Nothing here claims the 
 28. Inside the Android app (not Chrome): the mic shows "Voice typing is not available in this browser". That is expected until CH15.
 29. If the bars stay flat while the words still appear, write down the phone model and the browser: some phones give the microphone to speech only.
 
+## H. Chat voice replies and hands-free (CH11)
+30. Chat tab: ask any question. When the answer is finished, a small Listen button must appear under it. Tap it: the phone reads the answer aloud and the button says Stop. Tap Stop: it goes quiet at once. The little cartoon must bounce while it talks.
+31. Turn on the speaker switch next to the + button (it must look pressed). Ask again: the answer must be read by itself, without tapping Listen. Close the app and open it again: the switch must still be on. Turn it off: no more reading.
+32. While an answer is being read, send a new message or tap New chat or switch to another tab: the voice must stop at once.
+33. Ask something in Swahili ("Habari, nina pesa kidogo, nifanyeje?"). It must be read in a Swahili voice if the phone has one. Tell the next AI which voice you heard.
+34. Tap the headset switch. The voice box opens and a green "Hands-free: listening" line shows above the box. Say a question and stop talking: after about 2 seconds it must send by itself, the answer must be written and read aloud, and ONLY AFTER the voice stopped the voice box must open again. The phone must NOT hear its own voice (no strange extra words in your next message).
+35. Say nothing for 20 seconds: hands-free must stop and say so. Start it again, then tap Cancel in the voice box: it must stop. Start it again and tap the headset switch: it must stop and the microphone indicator must go off.
+36. Ask "set my daily loss limit to 2" with hands-free on: the Confirm card must appear and NOTHING must change until you tap Confirm with your finger.
+37. Let hands-free run about 12 turns: it must stop by itself and say so. If the bars stay flat or it sends too early or too late, write down the phone model and the browser.
+
 Write down every item that failed with the exact text on the screen. Give that list to the next AI together with docs/HANDOFF.md.
