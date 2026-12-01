@@ -6,7 +6,8 @@ from . import store as st, botstate, notifart, bars, brain, risk, sbauth, news, 
 app = Flask(__name__, static_folder='../static', static_url_path='/static'); app.json.compact = True
 from . import screenread
 from . import chatmodel          # CH3: the chat brain
-st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init()
+from . import chatsave          # CH8: saved chats per person
+st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init(); chatsave.init()
 try:          # one-time cleanup: the old "Trade on" limit is gone, so forget its saved choice and the "paused" note it left on each broker
     st.x("DELETE FROM kv WHERE k LIKE 'trade_on:%'")
     for _r in st.q("SELECT k,v FROM kv WHERE k LIKE 'why:%'") or []:
@@ -708,6 +709,39 @@ def chat_act(u):
     if not chatmodel.on(): return jsonify(error='The chat is switched off right now.'), 503
     j = _j(); code, out = chatact.confirm(u['uid'], bool(u.get('admin')), j.get('id'), j.get('cancel') is True)
     return jsonify(out), code
+
+@app.get('/api/chat/saved')
+@need(verified=True)
+def chat_saved_list(u):
+    """CH8: this person's saved chats (titles only), newest first. Only their own."""
+    return jsonify(chats=chatsave.listing(u['uid']))
+
+@app.get('/api/chat/saved/<cid>')
+@need(verified=True)
+def chat_saved_get(u, cid):
+    """CH8: one saved chat of this person. Somebody else's chat (or an unknown id) is simply not found."""
+    r = chatsave.get(u['uid'], cid)
+    return (jsonify(r), 200) if r else (jsonify(error='That chat was not found.'), 404)
+
+@app.post('/api/chat/saved')
+@need(verified=True)
+def chat_saved_put(u):
+    """CH8: save or update one chat: {id?, messages:[{role, content}]}. Typed words and answers only (never attachments)."""
+    if (request.content_length or 0) > 300_000: return jsonify(error='That chat is too long to save.'), 413
+    j = _j(); code, out = chatsave.save(u['uid'], j.get('id'), j.get('messages'))
+    return jsonify(out), code
+
+@app.delete('/api/chat/saved/<cid>')
+@need(verified=True)
+def chat_saved_del(u, cid):
+    """CH8: delete one saved chat of this person."""
+    return jsonify(ok=True, removed=chatsave.delete(u['uid'], cid))
+
+@app.delete('/api/chat/saved')
+@need(verified=True)
+def chat_saved_clear(u):
+    """CH8: the Clear button: delete every saved chat of this person. Works even when the chat is switched off."""
+    return jsonify(ok=True, removed=chatsave.clear(u['uid']))
 
 @app.get('/api/course')
 @need(verified=True)
