@@ -697,7 +697,8 @@ def chat_send(u):
     if (request.content_length or 0) > chatmodel.MAX_BODY and not (j.get('pdfs') or j.get('images')): return jsonify(error='That message is too long.'), 413
     code, out = chatmodel.prepare(u['uid'], True, j)
     if code != 200: return jsonify(error=out), code
-    return Response(stream_with_context(chatmodel.sse(out)), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
+    site = (os.getenv('BASE_URL') or '').strip().rstrip('/')          # CH4: same site address the Connect tab uses
+    return Response(stream_with_context(chatmodel.sse(out, system=chatmodel.system_for(u['uid'], bool(u.get('admin')), _paid(u['uid']), site))), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
 
 @app.get('/api/course')
 @need(verified=True)
