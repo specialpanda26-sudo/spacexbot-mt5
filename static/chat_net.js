@@ -91,7 +91,7 @@
       });
     }).then(function (res) {
       if (!res.ok) return res.json().catch(function () { return {}; }).then(function (j) { throw new Error(failWords(res.status, j)); });
-      function take(events) { events.forEach(function (o) { if (typeof o.t === "string") { acc += o.t; if (onChunk) onChunk(o.t); } else if (typeof o.error === "string") err = o.error; }); }
+      function take(events) { events.forEach(function (o) { if (typeof o.t === "string") { acc += o.t; if (onChunk) onChunk(o.t); } else if (typeof o.error === "string") err = o.error; else if (o.act && typeof o.act === "object" && window.sxChat && window.sxChat.card) window.sxChat.card(o.act);          /* CH7: a Confirm card */ }); }
       if (!res.body || !res.body.getReader) return res.text().then(function (all) { take(parseSSE(all + "\n\n").events); });
       var rd = res.body.getReader(), dec = new TextDecoder("utf-8"), rest = "";
       function pump() {

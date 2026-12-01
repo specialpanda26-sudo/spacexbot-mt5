@@ -698,7 +698,16 @@ def chat_send(u):
     code, out = chatmodel.prepare(u['uid'], True, j)
     if code != 200: return jsonify(error=out), code
     site = (os.getenv('BASE_URL') or '').strip().rstrip('/')          # CH4: same site address the Connect tab uses
-    return Response(stream_with_context(chatmodel.sse(out, system=chatmodel.system_for(u['uid'], bool(u.get('admin')), _paid(u['uid']), site))), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
+    return Response(stream_with_context(chatmodel.sse(out, system=chatmodel.system_for(u['uid'], bool(u.get('admin')), _paid(u['uid']), site), actor=(None if (j.get('docs') or j.get('pdfs') or j.get('images')) else (u['uid'], bool(u.get('admin')))))), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
+
+@app.post('/api/chat/act')
+@need(verified=True)
+def chat_act(u):
+    """CH7: the person taps Confirm (or Cancel) on a card the chat showed. One pending change per person, single use, 10 minutes. Only the short list in backend/chatact.py can ever be applied."""
+    from . import chatact
+    if not chatmodel.on(): return jsonify(error='The chat is switched off right now.'), 503
+    j = _j(); code, out = chatact.confirm(u['uid'], bool(u.get('admin')), j.get('id'), j.get('cancel') is True)
+    return jsonify(out), code
 
 @app.get('/api/course')
 @need(verified=True)
