@@ -4,7 +4,8 @@
 Run from source instead:  python -m desktop.webwin   (the plain window: python -m desktop.gui)"""
 import sys
 
-CHECKS = ('tkinter', 'requests', 'MetaTrader5', 'desktop.config', 'desktop.client', 'desktop.broker', 'desktop.basket', 'desktop.engine', 'desktop.presenter', 'desktop.webwin', 'desktop.gui')
+CHECKS = ('tkinter', 'requests', 'MetaTrader5', 'webview', 'desktop.config', 'desktop.client', 'desktop.broker', 'desktop.basket', 'desktop.engine', 'desktop.presenter', 'desktop.webwin', 'desktop.gui')
+WIN_CHECKS = ('clr', 'webview.platforms.edgechromium')
 
 def selftest(path):
     """Used by the build to prove the finished .exe contains its parts. Returns 0 (all good) or 1."""
@@ -12,6 +13,10 @@ def selftest(path):
     for name in CHECKS:
         try: __import__(name); out.append('ok   ' + name)
         except Exception as e: ok = False; out.append('FAIL %s: %s: %s' % (name, e.__class__.__name__, e))
+    if sys.platform == 'win32':          # the parts pywebview needs to show a page in a Windows window (Edge WebView2 through pythonnet)
+        for name in WIN_CHECKS:
+            try: __import__(name); out.append('ok   ' + name)
+            except Exception as e: ok = False; out.append('FAIL %s: %s: %s' % (name, e.__class__.__name__, e))
     try:
         import tkinter
         r = tkinter.Tk(); r.withdraw(); r.destroy(); out.append('ok   a window can be created')

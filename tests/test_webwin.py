@@ -76,10 +76,10 @@ def _():
 def _():
     r, runs, ck, p = fresh(); ck.t += 10; settle(r); assert 'sxb_abc' not in str(r.status()); r.stop(); settle(r)
 
-@T('the page can only call status, start and stop (the runner is hidden)')
+@T('the page can only call status, start, stop, save_key and clear_key (the runner is hidden)')
 def _():
     pub = [n for n in dir(Api(Runner(os.path.join(HOME, 'c.json')))) if not n.startswith('_')]
-    assert sorted(pub) == ['start', 'status', 'stop'], pub
+    assert sorted(pub) == ['clear_key', 'save_key', 'start', 'status', 'stop'], pub
 
 @T('window address: your own server when it is https, else the app address')
 def _():

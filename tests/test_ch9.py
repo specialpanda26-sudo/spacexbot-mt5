@@ -10,6 +10,8 @@ res = []
 def T(n, ok): res.append((n, bool(ok))); print(('PASS ' if ok else 'FAIL ') + n)
 
 # ---------- Part A: page text ----------
+T('Android build declares the microphone permission (without it the app can only say "blocked")', all(x in open(os.path.join(R, 'android-wrapper', 'prepare.py'), encoding='utf-8').read() for x in ("'RECORD_AUDIO'", "'MODIFY_AUDIO_SETTINGS'")))
+T('inside the Android app the blocked message points to phone Settings > Apps > spaceXBot', 'Settings > Apps > spaceXBot' in src and 'env.app' in src)
 T('chat_voice.js is loaded ONCE, after chat_save.js and before chat_pet.js and chat_speak.js', idx.count('/static/chat_voice.js') == 1 and idx.index('chat_save.js') < idx.index('chat_voice.js') < idx.index('chat_pet.js') < idx.index('chat_speak.js'))
 T('the file is the voice INPUT (it listens; it never speaks)', 'SpeechRecognition' in src and 'speechSynthesis' not in src and 'SpeechSynthesisUtterance' not in src)
 T('no hard-coded colours (site variables only)', not re.search(r'#[0-9a-fA-F]{6}\b', src))

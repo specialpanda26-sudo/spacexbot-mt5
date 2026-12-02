@@ -52,7 +52,7 @@
         if (c === "audio-capture" && usedMeter && !retried) {                /* the picture meter and the recogniser can fight over the microphone on some phones: go on without the meter */
           retried = true; try { env.meter.stop(); } catch (x) {} usedMeter = false; detach(r); rec = null; begin(); return;
         }
-        if (c === "not-allowed" || c === "service-not-allowed") return fail("The microphone is blocked. Allow it for this site in your browser or phone settings, then try again.");
+        if (c === "not-allowed" || c === "service-not-allowed") return fail(env.app ? "The microphone is blocked. Open your phone Settings > Apps > spaceXBot > Permissions, allow Microphone, then try again." : "The microphone is blocked. Allow it for this site in your browser or phone settings, then try again.");
         if (c === "network") return fail("Voice typing needs an internet connection.");
         if (c === "audio-capture") return fail("No microphone was found.");
         fail("Voice typing stopped. Try again.");
@@ -129,7 +129,7 @@
   var sx = window.sxChat, input = document.getElementById("cxIn"), sendBtn = document.getElementById("cxSend"), hint = document.getElementById("cxHint"), cx = document.getElementById("cx");
   if (!input || !sendBtn || !cx) return;
   var ctl = make({
-    Rec: Rec, android: /Android/i.test(navigator.userAgent || ""), meter: makeMeter(), now: function () { return Date.now(); },
+    Rec: Rec, android: /Android/i.test(navigator.userAgent || ""), app: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()), meter: makeMeter(), now: function () { return Date.now(); },
     every: function (fn, ms) { var h = setInterval(fn, ms); return function () { clearInterval(h); }; },
     lang: function () { return (sx && sx.voiceLang) || document.documentElement.lang || navigator.language || "en-US"; },          /* CH14 sets sxChat.voiceLang (sw-KE or en-US); empty = the page or phone language */
     chat: {

@@ -40,22 +40,32 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r desktop/requirements.txt "numpy>=1.26,<2" pyinstaller==6.11.1
-          python -m pip list
+          mkdir -p logs
+          python -m pip list | tee logs/pip-list.txt
 
       - name: Window tests (information only, they do not block the build)
         continue-on-error: true
-        run: python tests/test_gui.py
+        run: |
+          python tests/test_gui.py
+          python tests/test_webwin.py
 
       - name: Build one-file exe with no console window
         run: |
           mkdir -p logs
           set -o pipefail
           pyinstaller --onefile --noconsole --clean --name spacexbot-desktop \
-            --collect-all MetaTrader5 --hidden-import numpy --hidden-import tkinter --collect-submodules desktop \
+            --collect-all MetaTrader5 --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import clr --hidden-import numpy --hidden-import tkinter --collect-submodules desktop \
             --hidden-import desktop.config --hidden-import desktop.client --hidden-import desktop.broker --hidden-import desktop.basket \
-            --hidden-import desktop.engine --hidden-import desktop.presenter --hidden-import desktop.gui \
+            --hidden-import desktop.engine --hidden-import desktop.presenter --hidden-import desktop.gui --hidden-import desktop.webwin \
             desktop_app.py 2>&1 | tee logs/pyinstaller.txt
           test "$(stat -c%s dist/spacexbot-desktop.exe)" -gt 5000000 || { echo "exe is too small, something went wrong"; exit 1; }
+
+      - name: Check the build logs (is the web window really inside?)
+        run: |
+          cp build/spacexbot-desktop/warn-spacexbot-desktop.txt logs/pyinstaller-warnings.txt 2>/dev/null || echo "no warnings file"
+          if grep -E "^[0-9]+ ERROR:|Hidden import '(desktop|webview|clr)[^']*' not found" logs/pyinstaller.txt; then echo "the build log reports a missing part (lines above)"; exit 1; fi
+          grep -qi "webview" logs/pyinstaller.txt || { echo "pywebview does not appear in the build log: it was not collected"; exit 1; }
+          echo "build log looks clean"
 
       - name: Self-test the finished exe (are all its parts inside?)
         shell: pwsh
