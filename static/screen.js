@@ -62,6 +62,9 @@
   if (!window.SXA) return;
   var vb = document.getElementById("view-bot"); if (!vb) return;
   function me() { try { return SXA.user(); } catch (e) { return null; } }
+  function tell(type, extra) {                /* CH12: the Chat tab listens to this event. It carries words and the bot read, never the picture. */
+    try { var d = { type: type }; for (var k in (extra || {})) d[k] = extra[k]; window.dispatchEvent(new CustomEvent("sxscreen", { detail: d })); } catch (e) {}
+  }
 
   /* ---- look: the site's classes and variables only ---- */
   var st = document.createElement("style"); st.id = "sc2";
@@ -126,11 +129,13 @@
   }
 
   function stop(quiet) {
+    var was = WATCH;          /* CH12 */
     clearTimeout(TIMER); TIMER = 0;
     try { if (STREAM) STREAM.getTracks().forEach(function (t) { try { t.onended = null; t.stop(); } catch (e) {} }); } catch (e) {}
     STREAM = null; if (VID) { try { VID.srcObject = null; } catch (e) {} } VID = null; WATCH = false; BUSY = false;
     if (NATIVE) { NATIVE = false; clearInterval(TT); var P0 = plug(); if (P0 && P0.stop) { try { P0.stop(); } catch (e) {} } }
     if (!quiet) draw();
+    if (was) tell("stop");          /* CH12 */
   }
   function grab() {                          /* one JPEG as base64, or null. The picture exists only inside this call and the request. */
     if (!VID || !VID.videoWidth) return null;
@@ -146,41 +151,41 @@
     if (!WATCH || BUSY) return;
     var img = grab();
     if (!img) { ERR = "The shared screen is not ready yet or the picture is too big. Trying again soon."; draw(); later(); return; }
-    ERR = ""; BUSY = true; R = { kind: "scan" }; draw();
+    ERR = ""; BUSY = true; R = { kind: "scan" }; draw(); tell("scan");          /* CH12 */
     SXA.api("/api/screen/read", { method: "POST", body: { context: "trade", image: img } }).then(function (j) {
-      img = null; BUSY = false; R = { kind: "read", read: j.read, bot: j.bot }; USED = j.used; CAP = j.cap; draw(); later();
+      img = null; BUSY = false; R = { kind: "read", read: j.read, bot: j.bot }; USED = j.used; CAP = j.cap; draw(); tell("read", { read: j.read, bot: j.bot, used: j.used, cap: j.cap }); later();          /* CH12 */
     }).catch(function (x) {
       img = null; BUSY = false; var s = x && x.status;
       R = { kind: "err", status: s, text: (x && x.message) || "" };
       if (s === 402 || s === 403 || s === 401) stop(true);
-      draw(); later();
+      draw(); tell("err", { status: s, text: R.text }); later();          /* CH12 */
     });
   }
   function refreshTok(P) { SXA.token().then(function (n) { if (n && P.setToken) P.setToken({ token: n }); }).catch(function () {}); }   /* sign-in tokens expire: hand over a fresh one */
   function startNative(P) {
     ERR = "";
     SXA.token().then(function (t) {
-      if (!t) { ERR = "Please sign in first."; draw(); return; }
+      if (!t) { ERR = "Please sign in first."; draw(); tell("fail", { text: ERR }); return; }          /* CH12 */
       return P.start({ server: location.origin, token: t, context: "trade" }).then(function () {
-        NATIVE = true; WATCH = true; R = { kind: "idle" }; draw();
+        NATIVE = true; WATCH = true; R = { kind: "idle" }; draw(); tell("start", { native: true });          /* CH12 */
         clearInterval(TT); TT = setInterval(function () { refreshTok(P); }, 600000);
       });
-    }).catch(function (e) { ERR = (e && e.message) ? String(e.message) : "Could not start the screen bubble."; draw(); });
+    }).catch(function (e) { ERR = (e && e.message) ? String(e.message) : "Could not start the screen bubble."; draw(); tell("fail", { text: ERR }); });          /* CH12 */
   }
   function start() {
     if (WATCH) return;
     var P = plug();
     if (P && P.start) { startNative(P); return; }          /* PH2: in the Android app use the floating bubble, not the browser's screen share */
-    if (!canShare()) { ERR = "This browser cannot share the screen. It works in the spaceXBot Android app (install the newest build) or in Chrome, Edge or Firefox on a computer."; draw(); return; }
+    if (!canShare()) { ERR = "This browser cannot share the screen. It works in the spaceXBot Android app (install the newest build) or in Chrome, Edge or Firefox on a computer."; draw(); tell("fail", { text: ERR }); return; }          /* CH12 */
     ERR = "";
     navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 1 }, audio: false }).then(function (s) {
       STREAM = s; VID = document.createElement("video"); VID.muted = true; VID.setAttribute("playsinline", ""); VID.srcObject = s;
       try { var p = VID.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
       s.getTracks().forEach(function (t) { t.onended = function () { R = { kind: "idle" }; stop(); }; });
-      WATCH = true; R = { kind: "idle" }; draw(); TIMER = setTimeout(readNow, 900);
+      WATCH = true; R = { kind: "idle" }; draw(); tell("start"); TIMER = setTimeout(readNow, 900);          /* CH12 */
     }).catch(function (e) {
       ERR = (e && e.name === "NotAllowedError") ? "Sharing was cancelled. Nothing was sent." : "Could not start screen sharing.";
-      draw();
+      draw(); tell("fail", { text: ERR });          /* CH12 */
     });
   }
   function load() {
@@ -206,5 +211,17 @@
     if (P.status) P.status().then(function (s) { if (s && s.running === false) { NATIVE = false; WATCH = false; clearInterval(TT); R = { kind: "idle" }; draw(); } }).catch(function () {});
   });
   load(); setInterval(load, 60000); setTimeout(load, 2500);
+  /* CH12: what the Chat tab's Share screen button uses. Same gate as the Bot tab button; the server still checks plan, switch and daily cap on every read. */
+  window.SXSC.why = function () {          /* "" = may start, else the plain reason */
+    var u = me(); if (!(u && u.verified)) return "Please sign in and verify your account first.";
+    if (!D) return "Still loading. Try again in a moment.";
+    if (!D.on) return "The screen assistant is switched off for now.";
+    if (!(D.trade && D.trade.allowed)) return "Choose a plan to use Share screen. Your plan also unlocks the bot.";
+    return "";
+  };
+  window.SXSC.start = function () { var w = window.SXSC.why(); if (w) return w; if (WATCH) return "You are already sharing your screen."; start(); return ""; };
+  window.SXSC.stop = function () { R = { kind: "idle" }; stop(); };
+  window.SXSC.now = function () { if (WATCH && !BUSY) { clearTimeout(TIMER); readNow(); } };
+  window.SXSC.native = function () { return NATIVE; };
   window.SXSC.state = function () { return { watching: WATCH, busy: BUSY, hidden: C.hidden, html: LH }; };
 })();

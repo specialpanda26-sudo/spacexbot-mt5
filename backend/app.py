@@ -7,7 +7,9 @@ app = Flask(__name__, static_folder='../static', static_url_path='/static'); app
 from . import screenread
 from . import chatmodel          # CH3: the chat brain
 from . import chatsave          # CH8: saved chats per person
-st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init(); chatsave.init()
+from . import stratlab          # CH13: Strategy Lab (saved strategies per person)
+from . import chatextra          # CH14: explain a trade, daily summary, risk coach, Teach me, Swahili / English
+st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init(); chatsave.init(); stratlab.init()          # CH13
 try:          # one-time cleanup: the old "Trade on" limit is gone, so forget its saved choice and the "paused" note it left on each broker
     st.x("DELETE FROM kv WHERE k LIKE 'trade_on:%'")
     for _r in st.q("SELECT k,v FROM kv WHERE k LIKE 'why:%'") or []:
@@ -699,7 +701,7 @@ def chat_send(u):
     code, out = chatmodel.prepare(u['uid'], True, j)
     if code != 200: return jsonify(error=out), code
     site = (os.getenv('BASE_URL') or '').strip().rstrip('/')          # CH4: same site address the Connect tab uses
-    return Response(stream_with_context(chatmodel.sse(out, system=chatmodel.system_for(u['uid'], bool(u.get('admin')), _paid(u['uid']), site), actor=(None if (j.get('docs') or j.get('pdfs') or j.get('images')) else (u['uid'], bool(u.get('admin')))))), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
+    return Response(stream_with_context(chatmodel.sse(out, system=chatmodel.system_for(u['uid'], bool(u.get('admin')), _paid(u['uid']), site) + chatextra.system(u['uid'], bool(u.get('admin')), j, out), actor=(None if (j.get('docs') or j.get('pdfs') or j.get('images')) else (u['uid'], bool(u.get('admin')))))), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
 
 @app.post('/api/chat/act')
 @need(verified=True)
@@ -709,6 +711,18 @@ def chat_act(u):
     if not chatmodel.on(): return jsonify(error='The chat is switched off right now.'), 503
     j = _j(); code, out = chatact.confirm(u['uid'], bool(u.get('admin')), j.get('id'), j.get('cancel') is True)
     return jsonify(out), code
+
+@app.get('/api/chat/strategies')
+@need(verified=True)
+def chat_strats(u):
+    """CH13: this person's saved strategies (their own only; all are OFF and demo only)."""
+    return jsonify(strategies=stratlab.listing(u['uid']))
+
+@app.delete('/api/chat/strategies/<name>')
+@need(verified=True)
+def chat_strat_del(u, name):
+    """CH13: delete one saved strategy of this person. Works even when the chat is switched off."""
+    return jsonify(ok=True, removed=stratlab.delete(u['uid'], name))
 
 @app.get('/api/chat/saved')
 @need(verified=True)

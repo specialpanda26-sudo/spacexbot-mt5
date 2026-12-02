@@ -55,4 +55,31 @@ Do these in order after a Render deploy. Tick each one. Nothing here claims the 
 36. Ask "set my daily loss limit to 2" with hands-free on: the Confirm card must appear and NOTHING must change until you tap Confirm with your finger.
 37. Let hands-free run about 12 turns: it must stop by itself and say so. If the bars stay flat or it sends too early or too late, write down the phone model and the browser.
 
+## I. Share screen in chat (CH12)
+38. Chat tab > + > Share screen, signed in with an active plan. Chrome on a computer or phone: the browser asks which tab or window to share. Choose your chart. A bar "Sharing your screen" with Read now and Stop sharing must appear above the box and one chat bubble must say sharing started.
+39. Within about 20 seconds a bubble must show what the bot thinks (headline, sentence, market, support and resistance). Tap Read now: a new read comes (the same read twice is not repeated).
+40. Open the Bot tab while sharing: the Screen assistant card shows Watching and no chat bubbles jump into view. Come back to Chat: the next read appears.
+41. Tap Stop sharing: the bar goes, one bubble says it stopped, the browser's sharing indicator goes off. Also try cancelling the browser's picker: a bubble says "Sharing was cancelled. Nothing was sent."
+42. Without a plan (or with the screen assistant switched off): + > Share screen says why in one bubble and nothing starts.
+43. Inside the Android app: + > Share screen starts the floating bubble and the chat says so. The answers appear in the bubble, not in the chat (expected until CH15).
+44. Hands-free voice on while sharing: screen reads are NOT read aloud and do not count as your message.
+
+## J. Strategy Lab (CH13)
+45. Chat tab: attach a PDF (or a picture of a strategy, or a pasted transcript) that describes a trading idea and ask "Turn this into a strategy for the bot". The answer must explain when it buys, when it sells, the stop and the timeframe, and say what the bot cannot test. NO card may appear in this message.
+46. Type "test it on gold". A card "Test strategy ..." must appear with Buy when / Sell when / Stop loss / Timeframe / Can be tested / Not testable lines and Confirm / Cancel. Cancel: nothing runs. Ask again, Confirm: after a few seconds the answer shows Trades, wins, average R and says what the test leaves out.
+47. A result with fewer than 20 trades must say it is too few to judge. A positive result must NOT sound like a promise.
+48. Type "save it". The Save card shows your last test and "OFF and for a demo account only". Confirm: "Saved ... It is OFF". Ask "which strategies have I saved?": it lists it as not running.
+49. Ask it to save a strategy with a rule that makes no sense (for example a made-up indicator): a card with no buttons explains what the bot cannot read.
+50. Type "delete rsi_bounce" (your own name): Delete card, Confirm, gone. Saved strategies must NOT change how the bot trades.
+51. Write down the first sentence of any answer that sounded like advice or a promise, and any rule the model wrote that was not in your document.
+
+## K. Chat extras (CH14)
+52. Open a new chat. Three extra chips must show: Explain my last trade, My daily summary (read aloud), Check my risk. Above the box there must be a Language button and a Teach me button.
+53. Tap Explain my last trade (after at least one closed trade): the answer must name the market, how it was opened, the stop and target and how it ended, using the bot's own reasons, and must say what it does not know. With no trades it must say there is nothing to explain.
+54. Tap My daily summary: at most 5 short sentences about the last 24 hours, then the phone reads it aloud ONCE. Turn hands-free on and tap it again: it must not be read twice.
+55. Tap Check my risk with a small demo balance: the answer must show your risk per trade, what 3 and 5 losses in a row would cost, and any flag, and end with ONE next step. If it suggests a new risk, a Change card must appear and nothing changes until you tap Confirm.
+56. Tap Language until it says Kiswahili: ask a question in English. The answer must be in Swahili with market names and button names unchanged. Chips change to Swahili. Tap again for English, then Auto (the answer follows the language you write in).
+57. Switch Teach me on and say "I am new": the answer must teach ONE idea, give a made-up example and ask ONE question. It must never promise profit or tell you to buy or sell.
+58. Close and reopen the app: the language and Teach me choices must still be as you left them. Tell the next AI if any Swahili sentence sounded wrong, and the exact words.
+
 Write down every item that failed with the exact text on the screen. Give that list to the next AI together with docs/HANDOFF.md.

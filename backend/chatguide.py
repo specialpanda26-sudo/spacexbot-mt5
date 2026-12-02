@@ -26,6 +26,7 @@ GUIDE = [
     'and it needs a paid plan and the owner\'s switch on. What is visible on the screen goes to the AI service, so close private screens first.',
     'Alerts: the Profile page has the alert choices and quiet hours. Push alerts reach the Android app, even when it is closed, once the owner has set them up.',
     'Plans: paid plans unlock the bot features and this chat. When a plan ends the helper is told to stop. Payment is by M-Pesa or PayPal in the app.',
+    'Strategy Lab: attach a PDF, a picture or a transcript that describes a trading idea and ask the chat to turn it into a strategy. It explains the idea, shows a summary card, can test it on real candles and can save it (saved strategies are OFF and for a demo account only; saving does not make the bot trade). Each step needs your Confirm tap, sent in a message you type yourself.',
     'Things the chat cannot do: it cannot place trades, change settings, switch to Real, start the bot, or see the person\'s own numbers yet. '
     'For their numbers, send them to Home, Trades or the Journal.',
 ]

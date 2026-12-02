@@ -91,7 +91,7 @@
     return payload(has ? files : []).then(function (extra) {
       return window.SXA.token().then(function (t) {
         var h = { "Content-Type": "application/json" }; if (t) h.Authorization = "Bearer " + t;
-        var body = { messages: msgs }; if (extra.docs) body.docs = extra.docs; if (extra.images) body.images = extra.images; if (extra.pdfs) body.pdfs = extra.pdfs;
+        var body = { messages: msgs }; if (window.sxChat && window.sxChat.lang) body.lang = window.sxChat.lang(); if (window.sxChat && window.sxChat.mode) body.mode = window.sxChat.mode();          /* CH14 */ if (extra.docs) body.docs = extra.docs; if (extra.images) body.images = extra.images; if (extra.pdfs) body.pdfs = extra.pdfs;
         return fetch("/api/chat", { method: "POST", headers: h, body: JSON.stringify(body) });
       });
     }).then(function (res) {

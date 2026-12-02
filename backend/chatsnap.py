@@ -95,12 +95,19 @@ def _trades(uid, admin):
     return out
 
 
+def _mine(uid, admin):          # CH13: saved strategies of this person (names and plain facts only)
+    from . import stratlab
+    rows = stratlab.listing(uid)
+    if not rows: return ['Saved strategies (Strategy Lab): none.']
+    return ['Saved strategies (Strategy Lab, all OFF and demo only): ' + '; '.join('%s (%s)' % (r['name'], ('tested: %d trades' % r['tested']['trades']) if r['tested'] else 'not tested') for r in rows)]
+
+
 def block(uid, admin=False, paid=True, site=''):
     """The snapshot text for the system prompt. Never raises. '' only when nothing could be read."""
     if not uid and not admin: return ''
     lines = []
     for name, fn in (('account', lambda: _account(uid, admin, paid)), ('connections', lambda: _connections(uid, admin, paid, site)), ('bot', lambda: _bot(uid, admin, paid)),
-                     ('strategies', lambda: _strategies(uid, admin)), ('trades', lambda: _trades(uid, admin))):
+                     ('strategies', lambda: _strategies(uid, admin)), ('mine', lambda: _mine(uid, admin)), ('trades', lambda: _trades(uid, admin))):
         lines += _safe(name, fn) or []
     if not lines: return ''
     body = '\n'.join('- ' + l for l in lines)

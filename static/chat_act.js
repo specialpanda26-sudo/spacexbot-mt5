@@ -30,7 +30,8 @@
     var m = window.sxChat.add("bot", ""), t = m.querySelector(".cx-t");
     var c = el("div", "cx-act");
     c.appendChild(el("b", "", spec.title || "Change"));
-    var ch = el("div", "cx-ch"); ch.appendChild(el("s", "", spec.from)); ch.appendChild(el("span", "", "\u2192")); ch.appendChild(el("span", "", spec.to)); c.appendChild(ch);
+    if (spec.from || spec.to) { var ch = el("div", "cx-ch"); ch.appendChild(el("s", "", spec.from)); ch.appendChild(el("span", "", "\u2192")); ch.appendChild(el("span", "", spec.to)); c.appendChild(ch); }
+    if (Array.isArray(spec.lines)) spec.lines.slice(0, 12).forEach(function (x) { c.appendChild(el("div", "cx-warn", x)); });          /* CH13: the Strategy Lab summary, one line each, textContent only */
     if (spec.warn) c.appendChild(el("div", "cx-warn", spec.warn));
     var out = el("div", "cx-warn"); out.hidden = true;
     var row = el("div", "cx-btns"), ok = el("button", "ok", "Confirm"), no = el("button", "", "Cancel"); ok.type = no.type = "button";
@@ -39,9 +40,10 @@
       post(body).then(function (r) { row.remove(); out.textContent = (r.j && (r.j.text || r.j.error)) || (r.ok ? "Done." : "Something went wrong. Nothing was changed."); },
                       function () { row.remove(); out.textContent = "No connection. Nothing was changed. Ask me again."; });
     }
-    ok.addEventListener("click", function () { go({ id: spec.id }, "Saving..."); });
+    ok.addEventListener("click", function () { go({ id: spec.id }, (typeof spec.wait === "string" && spec.wait) || "Saving..."); });
     no.addEventListener("click", function () { go({ id: spec.id, cancel: true }, "Cancelling..."); });
-    row.appendChild(ok); row.appendChild(no); c.appendChild(row); c.appendChild(out); t.appendChild(c);
+    if (!spec.info) { row.appendChild(ok); row.appendChild(no); c.appendChild(row); }          /* CH13: an information card (why there is no strategy card) has no buttons */
+    c.appendChild(out); t.appendChild(c);
     return c;
   }
   window.sxChat.card = card;
