@@ -23,12 +23,12 @@ class Window:
     def __init__(self):
         import tkinter as tk
         from tkinter import ttk, messagebox
-        self.tk, self.ttk, self.mb = tk, ttk, messagebox
-        self.root = tk.Tk(); self.root.title('spaceXBot desktop'); self.root.minsize(640, 560)
-        self._theme()
         try:                                                                  # sharper text on high-resolution screens
             import ctypes; ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception: pass
+        self.tk, self.ttk, self.mb = tk, ttk, messagebox
+        self.root = tk.Tk(); self.root.title('spaceXBot desktop'); self.root.minsize(640, 560)
+        self._theme()
         self.v = {'server_url': tk.StringVar(), 'key': tk.StringVar(), 'suffix': tk.StringVar(), 'allow_live': tk.BooleanVar(value=False)}
         self.show_key = tk.BooleanVar(value=False)
         f = ttk.Frame(self.root, padding=16, style='Card.TFrame'); f.pack(fill='both', expand=True); f.columnconfigure(1, weight=1); f.rowconfigure(8, weight=1)

@@ -52,7 +52,7 @@ jobs:
           set -o pipefail
           pyinstaller --onefile --noconsole --clean --name spacexbot-desktop \
             --collect-all MetaTrader5 --hidden-import numpy --hidden-import tkinter --collect-submodules desktop \
-            --hidden-import desktop.config --hidden-import desktop.client --hidden-import desktop.broker \
+            --hidden-import desktop.config --hidden-import desktop.client --hidden-import desktop.broker --hidden-import desktop.basket \
             --hidden-import desktop.engine --hidden-import desktop.presenter --hidden-import desktop.gui \
             desktop_app.py 2>&1 | tee logs/pyinstaller.txt
           test "$(stat -c%s dist/spacexbot-desktop.exe)" -gt 5000000 || { echo "exe is too small, something went wrong"; exit 1; }

@@ -4,7 +4,7 @@
 Run from source instead:  python -m desktop.gui"""
 import sys
 
-CHECKS = ('tkinter', 'requests', 'MetaTrader5', 'desktop.config', 'desktop.client', 'desktop.broker', 'desktop.engine', 'desktop.presenter', 'desktop.gui')
+CHECKS = ('tkinter', 'requests', 'MetaTrader5', 'desktop.config', 'desktop.client', 'desktop.broker', 'desktop.basket', 'desktop.engine', 'desktop.presenter', 'desktop.gui')
 
 def selftest(path):
     """Used by the build to prove the finished .exe contains its parts. Returns 0 (all good) or 1."""
