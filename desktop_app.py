@@ -1,10 +1,10 @@
 """Starts the spaceXBot desktop window. This is the file the Windows .exe is built from.
   spacexbot-desktop.exe                    opens the window
   spacexbot-desktop.exe --selftest FILE    opens nothing; checks everything needed is inside the .exe and writes the result to FILE
-Run from source instead:  python -m desktop.gui"""
+Run from source instead:  python -m desktop.webwin   (the plain window: python -m desktop.gui)"""
 import sys
 
-CHECKS = ('tkinter', 'requests', 'MetaTrader5', 'desktop.config', 'desktop.client', 'desktop.broker', 'desktop.basket', 'desktop.engine', 'desktop.presenter', 'desktop.gui')
+CHECKS = ('tkinter', 'requests', 'MetaTrader5', 'desktop.config', 'desktop.client', 'desktop.broker', 'desktop.basket', 'desktop.engine', 'desktop.presenter', 'desktop.webwin', 'desktop.gui')
 
 def selftest(path):
     """Used by the build to prove the finished .exe contains its parts. Returns 0 (all good) or 1."""
@@ -33,7 +33,7 @@ def main(argv=None, window=None):
     if len(argv) >= 2 and argv[0] == '--selftest': return selftest(argv[1])
     try:
         if window is None:
-            from desktop.gui import main as window
+            from desktop.webwin import main as window
         rc = window()
     except Exception as e:
         rc = 1
