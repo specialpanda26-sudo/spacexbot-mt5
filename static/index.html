@@ -3573,7 +3573,7 @@ try{if("serviceWorker" in navigator&&location.protocol==="https:")window.addEven
   }
   function sigHtml(s) {
     var buy = s.side === "buy", z = s.size || {}, left = Math.max(0, Math.ceil((s.valid_until - Date.now() / 1000) / 60)), h = "";
-    var chip = { "new": '<span class="chip ok">Open</span>', late: '<span class="chip">Too old</span>', taken: '<span class="chip info">Taken</span>', skipped: '<span class="chip">Skipped</span>', done: '<span class="chip">Logged</span>' }[s.state] || "";
+    var chip = { "new": '<span class="chip ok">Open</span>', late: '<span class="chip">Too old</span>', ended: '<span class="chip">Ended</span>', taken: '<span class="chip info">Taken</span>', skipped: '<span class="chip">Skipped</span>', done: '<span class="chip">Logged</span>' }[s.state] || "";
     h += '<div style="border:2px solid var(--surface2);border-radius:16px;padding:12px 14px;margin-top:10px">';
     h += '<div class="card-head" style="margin:0"><h2 style="font-size:16px">' + (buy ? "BUY " : "SELL ") + esc(s.symbol) + "</h2>" + chip + "</div>";
     h += stratLine(s);
@@ -3581,7 +3581,7 @@ try{if("serviceWorker" in navigator&&location.protocol==="https:")window.addEven
     if (z.lots) h += '<p class="note" style="font-weight:800;color:var(--fg)">Suggested size: ' + esc(z.lots.toFixed(2)) + " lots. Risks about " + usd(z.risk_usd) + ", could make about " + usd(z.win_usd) + ".</p>";
     else if (z.why) h += '<p class="note">' + esc(z.why) + "</p>";
     if (s.state === "new" || (s.state === "skipped" && left > 0)) h += acctPick() + '<div class="jrow"><button class="btn primary" data-act="take" data-id="' + s.id + '"' + (BUSY ? " disabled" : "") + '>Take it</button>' + (s.state === "new" ? '<button class="btn" data-act="skip" data-id="' + s.id + '"' + (BUSY ? " disabled" : "") + ">Skip</button>" : "") + "</div>";
-    else if (s.state === "late") h += '<div class="jrow"><button class="btn" data-act="skip" data-id="' + s.id + '"' + (BUSY ? " disabled" : "") + ">Skip</button></div>";
+    else if (s.state === "late" || s.state === "ended") h += '<div class="jrow"><button class="btn" data-act="skip" data-id="' + s.id + '"' + (BUSY ? " disabled" : "") + ">Skip</button></div>";
     else if (s.state === "taken") {
       if (RES && RES.id === s.id) {
         h += '<div class="field"><label for="phAmt">' + (RES.outcome === "win" ? "How much did you make?" : RES.outcome === "loss" ? "How much did you lose?" : "Amount (optional)") + ' (optional, in your account money)</label><input class="inp" id="phAmt" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 12.50"></div>' +

@@ -79,6 +79,13 @@ def get(uid):
 
 def is_on(uid): return get(uid)['on']
 
+def other_bots(uid):          # PM1: every bot of this person that would trade the same signals (phone mode must never run beside one)
+    from . import brokers as bk
+    out = ['MT5'] if links.bot_on(uid) else []
+    for n in ('Deriv', 'Binance'):
+        if bk.bot_flag(uid, n) is True: out.append(n)
+    return out
+
 def save(uid, on=None, balance=None, risk=None):
     """Only the fields that are given change. Raises ValueError(plain words)."""
     cur = get(uid); b, r = cur['balance'], cur['risk']
@@ -93,7 +100,8 @@ def save(uid, on=None, balance=None, risk=None):
         if not (RISK_MIN <= r <= RISK_MAX): raise ValueError('Risk must be between %s and %s percent.' % (RISK_MIN, RISK_MAX))
         r = round(r, 2)
     if on is True:
-        if links.bot_on(uid): raise ValueError('Stop your MT5 bot first, so the same signal is not traded twice.')
+        ob = other_bots(uid)          # PM1: MT5, Deriv or Binance
+        if ob: raise ValueError('Stop your %s bot first, so the same signal is not traded twice.' % ob[0])
         if b is None: raise ValueError('Enter your account balance first, so the lot sizes fit you.')
     en = cur['on'] if on is None else bool(on)
     st.x('INSERT INTO assist(uid,enabled,balance,risk,updated) VALUES(?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET enabled=excluded.enabled,balance=excluded.balance,risk=excluded.risk,updated=excluded.updated',
@@ -107,16 +115,22 @@ def _owner_outcome(pnl):
     if pnl is None: return None
     return 'win' if pnl > 0 else 'loss' if pnl < 0 else 'even'
 
+LEADER = "(grp IS NULL OR grp=id)"          # PM1: a burst or multi-entry group is ONE setup, shown and taken once (the first entry); the other entries are never shown
+
+def ended(r):
+    """PM1: the owner's trade already finished (stop or target hit, or closing). Taking it now would be taking a result that is already known."""
+    return (r.get('status') in ('closed', 'closing')) or r.get('pnl') is not None
+
 def feed(uid, now=None):
     """The owner's recent signals as this person sees them, newest first. state: new (can be taken), late (window passed), taken, skipped, done."""
     now = now or time.time(); s = get(uid)
-    rows = st.q("SELECT id,symbol,side,entry,sl,tp,strategy,score,status,created,pnl FROM signals WHERE COALESCE(uid,'')='' AND created>=? AND status<>'rejected' ORDER BY id DESC LIMIT ?",
+    rows = st.q("SELECT id,symbol,side,entry,sl,tp,strategy,score,status,created,pnl FROM signals WHERE COALESCE(uid,'')='' AND created>=? AND status<>'rejected' AND " + LEADER + " ORDER BY id DESC LIMIT ?",
                 (int(now - FEED_AGE), FEED_MAX))
     logs = {r['sid']: r for r in st.q('SELECT sid,action,lots,outcome,pnl FROM assist_log WHERE uid=?', (uid,))} if rows else {}
     out = []
     for r in rows:
         lg = logs.get(r['id']); until = r['created'] + WINDOW
-        state = ('done' if lg['outcome'] else lg['action']) if lg else ('new' if now < until else 'late')
+        state = ('done' if lg['outcome'] else lg['action']) if lg else ('ended' if ended(r) else 'new' if now < until else 'late')          # PM1: ended = the owner's trade already finished
         sz = size(r['symbol'], r['entry'], r['sl'], r['tp'], s['balance'], s['risk']) if s['balance'] else {'lots': None, 'why': 'Enter your balance to see a lot size.'}
         out.append({'id': r['id'], 'symbol': r['symbol'], 'side': r['side'], 'entry': r['entry'], 'sl': r['sl'], 'tp': r['tp'], 'strategy': r['strategy'], 'strategy_name': si.label(r['strategy']), 'score': r['score'],
                     'created': r['created'], 'valid_until': until, 'state': state, 'size': sz, 'owner': _owner_outcome(r['pnl']),
@@ -142,7 +156,7 @@ def running(uid, now=None):
 def _signal(sid):
     try: sid = int(sid)
     except (TypeError, ValueError): raise ValueError('Unknown signal.')
-    r = st.q("SELECT id,symbol,side,entry,sl,tp,created FROM signals WHERE id=? AND COALESCE(uid,'')='' AND status<>'rejected'", (sid,), True)
+    r = st.q("SELECT id,symbol,side,entry,sl,tp,created,status,pnl FROM signals WHERE id=? AND COALESCE(uid,'')='' AND status<>'rejected' AND " + LEADER, (sid,), True)          # PM1: the other entries of a group are not signals of their own
     if not r: raise ValueError('Unknown signal.')
     return r
 
@@ -154,6 +168,7 @@ def take(uid, sid, now=None, acct=None):
     acct = ACCTS.get(str(acct or '').strip().lower())
     now = now or time.time(); sg = _signal(sid); lg = _log(uid, sg['id'])
     if lg and lg['action'] == 'taken': return {'ok': True, 'repeat': True}
+    if ended(sg): raise ValueError('This signal has already ended (the stop or the target was hit). Skip it.')          # PM1
     if now > sg['created'] + WINDOW: raise ValueError('Too late: this signal is over %d minutes old and the price has probably moved.' % (WINDOW // 60))
     s = get(uid); z = size(sg['symbol'], sg['entry'], sg['sl'], sg['tp'], s['balance'], s['risk']) if s['balance'] else {'lots': None}
     if lg: st.x("UPDATE assist_log SET action='taken',ts=?,lots=?,acct=? WHERE uid=? AND sid=?", (int(now), z.get('lots'), acct, uid, sg['id']))      # changed their mind after skipping
@@ -188,14 +203,14 @@ def audience(now=None):
     """Phone-mode people who should hear about a new owner signal: switched on, plan active, not the owner, not running their own MT5 bot."""
     now = now or time.time(); ad = _admins(); out = []
     for r in st.q('SELECT a.uid AS uid,a.balance AS balance,a.risk AS risk,u.email AS email,u.plan_until AS pu FROM assist a JOIN users u ON u.uid=a.uid WHERE a.enabled=1'):
-        if (r['pu'] or 0) > now and (r['email'] or '').lower() not in ad and not links.bot_on(r['uid']): out.append(r)
+        if (r['pu'] or 0) > now and (r['email'] or '').lower() not in ad and not other_bots(r['uid']): out.append(r)          # PM1: not beside any bot
     return out
 
 def announce_now(sid, now=None):
     """Send the 'signal found' push (kind 7) to every phone-mode person, each with their own lot size. Returns how many were sent."""
     from . import push; from .pushcopy import compose
-    sg = st.q("SELECT id,symbol,side,entry,sl,tp,strategy FROM signals WHERE id=? AND COALESCE(uid,'')=''", (sid,), True)
-    if not sg or not push.configured(): return 0
+    sg = st.q("SELECT id,symbol,side,entry,sl,tp,strategy,status,pnl,created FROM signals WHERE id=? AND COALESCE(uid,'')='' AND status<>'rejected' AND " + LEADER, (sid,), True)          # PM1: never a rejected setup, never a group's other entries
+    if not sg or not push.configured() or ended(sg) or (now or time.time()) > sg['created'] + WINDOW: return 0          # PM1: nothing to take any more
     n = 0
     for p in audience(now):
         z = size(sg['symbol'], sg['entry'], sg['sl'], sg['tp'], p['balance'], p['risk']) if p['balance'] else {'lots': None}

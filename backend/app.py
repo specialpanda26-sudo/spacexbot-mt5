@@ -536,7 +536,7 @@ def assist_get(u):
     if u['admin']: return jsonify(admin=True)
     s = assist.get(u['uid']); why = ''
     if not u['active']: why = 'Phone mode needs an active plan.'
-    elif links.bot_on(u['uid']): why = 'Your MT5 bot is on. Stop it first to use phone mode.'
+    elif assist.other_bots(u['uid']): why = 'Your %s bot is on. Stop it first to use phone mode.' % assist.other_bots(u['uid'])[0]          # PM1: MT5, Deriv or Binance
     out = {**s, 'active': u['active'], 'why': why}
     if u['active'] and s['on']: out.update(feed=assist.feed(u['uid']), stats=assist.stats(u['uid']), running=assist.running(u['uid']))
     return jsonify(out)

@@ -970,3 +970,16 @@ Owner attaches the latest repo zip (this session's copy is gone). First check th
 - MK2 (page): Admin panel card 'Markets' (tick boxes, 'Coins only on weekends', Save). Tests: tests/test_mk2.py (node).
 - NOT changed: the MT5 EA only sends candles for the markets in ITS OWN Symbols input, so BTCUSD and ETHUSD must also be typed there (and the broker must offer them). Lot size for ETH and others is a guess (1 coin per lot) until contract_<SYMBOL> is set from MT5 Specification > Contract size.
 - Known old failures on a weekend date, not from this change: test_btc1 (route text), test_wknd9 (daily loss), test_cy2, test_n4, test_n5, test_all gate checks.
+
+## Phone mode work (PM): plan and status
+Plan (one section at a time, each with tests and a mutation check):
+- PM1 DONE  phone mode logic audit and fixes (backend/assist.py, tests/test_pm1.py). Found with a probe against a real test database:
+  (1) a burst or multi-entry group (grp = the first entry's id) showed ONE CARD PER ENTRY (a burst of 30 filled the 20-card feed) and each could be taken at full risk: now only the first entry is a signal (assist.LEADER), the others are "Unknown signal" for feed, take, skip and result, and the push;
+  (2) a signal the owner had already closed (status closed or closing, or a pnl) was still "new" and could be taken: now state "ended" (chip Ended, Skip button only) and take is refused; a person who already took it keeps their card and can log the result;
+  (3) phone mode could be switched ON while a Deriv or Binance bot was ON (only the MT5 bot was checked): assist.other_bots(uid) now covers MT5, Deriv and Binance in save(), audience() and the card reason (GET /api/assist why);
+  (4) announce_now() also pushed rejected setups, a group's other entries, ended signals and signals older than the 15 minute window: it now sends nothing for those.
+  The old README line pointed to tests/test_assist.py, which does not exist; it now points to tests/test_pm1.py. Lot size maths was checked and is unchanged (gold 100 per lot, silver 5000, USD-quote and USD-base pairs, crypto by contract setting, other pairs honestly get no size, lots always rounded DOWN).
+- PM2 TODO  signal source switch for the phone-mode audience (owner choice in the admin panel): Burst only / Bot strategies only (no burst) / Both. A burst group is recognised by the kv key bg:<leader id> (written by burst.create); apply it in assist.feed, take, announce_now.
+- PM3 TODO  the owner's own number: the owner can receive the phone-mode signals too (assist.audience and /api/assist currently exclude the owner on purpose). Needs the owner's decision on HOW the number is reached (push on the owner's phone, WhatsApp link, or SMS: the repo has NO SMS or WhatsApp sender today).
+- PM4 TODO  admin panel card "Phone mode": the source switch, the owner's number, and a LOG of every signal sent to phone mode (time, BUY or SELL, market, strategy, burst or bot, how many people were told). Needs a small table (assist_out) written by announce_now.
+- PM5 TODO  final tests, phone checklist, docs.
