@@ -91,4 +91,12 @@ Do these in order after a Render deploy. Tick each one. Nothing here claims the 
 63. As the subscriber: the Phone mode card now says "Right now the owner sends burst signals only." Normal signals disappear from the list (ones you already took or skipped stay). A new burst signal arrives as a notification, a new normal signal does not.
 64. As the owner choose Bot signals only: the opposite. Choose Everything: both again. Write down anything that did not match.
 
+## M. WhatsApp groups (PM4)
+65. Admin panel, near the top: a card "WhatsApp groups". Before the bridge exists it must say "Bridge offline". Without WA_BRIDGE_KEY on Render it must say where to add it; with the key set it must say the bridge is not running.
+66. Tick "Send signals to WhatsApp groups" and tap Save: a toast says WhatsApp settings saved. Reload the panel: it is still ticked. Untick, Save: off again.
+67. Change the source (Everything / Burst only / Bot signals only), tap Save, reload: it is kept. Make a change and do NOT save: wait 20 seconds, the card must not undo your change.
+68. (After the bridge is running, PM5) The groups of the bot number appear with their size. Tick two groups and Save. Tap Test on one: the group gets "Test message from your signal bot" within a few seconds and the log shows TEST and sent.
+69. When the owner's bot finds a signal: ticked groups get BUY or SELL with entry, stop loss and take profit; the log shows it with burst or bot and the status. Unticked groups get nothing.
+70. In a group, from the bot number, type .start signals: the group appears ticked in the card (after the next refresh) and the bot replies. Type .stop signals: unticked. Anyone else typing these words must do nothing.
+
 Write down every item that failed with the exact text on the screen. Give that list to the next AI together with docs/HANDOFF.md.
