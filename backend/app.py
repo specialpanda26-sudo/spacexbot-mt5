@@ -9,7 +9,8 @@ from . import chatmodel          # CH3: the chat brain
 from . import chatsave          # CH8: saved chats per person
 from . import stratlab          # CH13: Strategy Lab (saved strategies per person)
 from . import chatextra          # CH14: explain a trade, daily summary, risk coach, Teach me, Swahili / English
-st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init(); chatsave.init(); stratlab.init()          # CH13
+from . import wa          # PM3: WhatsApp group delivery (the bridge program talks to /api/wa/*)
+st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init(); chatsave.init(); stratlab.init(); wa.init()          # CH13, PM3
 try:          # one-time cleanup: the old "Trade on" limit is gone, so forget its saved choice and the "paused" note it left on each broker
     st.x("DELETE FROM kv WHERE k LIKE 'trade_on:%'")
     for _r in st.q("SELECT k,v FROM kv WHERE k LIKE 'why:%'") or []:
@@ -183,7 +184,7 @@ def _scan_tf(sym, uid, tf, hi):
         if not groupcap.mark(sid, uid, n): automode.mark(sid, uid, n)          # the person's own group target wins; else the Auto mode USD target (Section 5)
     botstate.note(uid, sym, 'signal')
     learn.log(uid, 'signal', s['strategy'], sym, s['side'], data={'score': s['score'], 'adx': s['adx'], 'entry': s['entry']})
-    if not uid: assist.announce(sid)          # phone-mode people get the signal with their own lot size
+    if not uid: assist.announce(sid); wa.announce(sid)          # phone-mode people get the signal with their own lot size; PM3: so do the WhatsApp groups that are switched on
 
 def _burst_scan(sym, uid=''):
     """Burst mode: after the quiet minutes, take a quick chance. One strategy is enough (min_conf 1); the ADX regime filter, the stop-distance check,
@@ -229,7 +230,7 @@ def _burst_scan(sym, uid=''):
     burst_look.note(uid, '%s: opened a %s burst of %d %s entries%s.' % (sym, pl['kind'], pl['n'], s['side'], ' (no strategy setup, momentum only)' if s.get('free') else ''))          # BT5
     botstate.note(uid, sym, 'signal')
     learn.log(uid, 'signal', s['strategy'], sym, s['side'], data={'score': s['score'], 'adx': s['adx'], 'entry': s['entry'], 'burst': pl['kind'], 'n': pl['n']})
-    if not uid: assist.announce(ids[0])
+    if not uid: assist.announce(ids[0]); wa.announce(ids[0])          # PM3
 
 @app.post('/api/ea/sync')
 def ea_sync():
@@ -530,6 +531,70 @@ def brokers_del(u, name):
     return jsonify(brokers=bk.view(u['uid']))
 
 # ---------------- phone mode (assist): signals for people with only a phone ----------------
+# ---- PM3: WhatsApp group delivery. The bridge program (the bot's own WhatsApp number) uses /api/wa/* with the secret key; the owner uses /api/admin/wa* ----
+def _wa_auth():
+    """None when the bridge's key is right, else the error answer."""
+    if not wa.key_set(): return jsonify(error='The server has no WA_BRIDGE_KEY yet.'), 503
+    if not wa.key_ok(request.headers.get('X-WA-Key', '')): return jsonify(error='bad key'), 401
+    return None
+
+@app.post('/api/wa/groups')
+def wa_groups():
+    """The bridge sends the groups the bot number is in."""
+    bad = _wa_auth()
+    if bad: return bad
+    n = wa.sync_groups(_j().get('groups')); st.put('wa_seen', int(time.time()))
+    return jsonify(ok=True, groups=n)
+
+@app.post('/api/wa/command')
+def wa_command():
+    """The bridge forwards a group message typed by the bot number itself: only the exact words .start signals / .stop signals count."""
+    bad = _wa_auth()
+    if bad: return bad
+    j = _j(); cmd = wa.CMDS.get(str(j.get('text') or '').strip().lower())
+    if j.get('from_me') is not True or not cmd: return jsonify(ok=False, reply='')
+    ok, reply = wa.command(j.get('jid'), cmd)
+    return jsonify(ok=ok, reply=reply)
+
+@app.get('/api/wa/outbox')
+def wa_outbox():
+    """The bridge asks for the messages to send (each is handed out once, and offered again if it is not confirmed)."""
+    bad = _wa_auth()
+    if bad: return bad
+    try: lim = int(request.args.get('limit') or 10)
+    except ValueError: lim = 10
+    return jsonify(messages=wa.claim(lim))
+
+@app.post('/api/wa/ack')
+def wa_ack():
+    bad = _wa_auth()
+    if bad: return bad
+    j = _j(); return jsonify(ok=wa.ack(j.get('id'), j.get('ok') is True, j.get('err')))
+
+@app.get('/api/admin/wa')
+@need(admin=True)
+def admin_wa(u):
+    return jsonify(**wa.status())
+
+@app.post('/api/admin/wa')
+@need(admin=True)
+def admin_wa_set(u):
+    """The owner's choices: {on: true/false, sources: both/burst/bot, groups: {jid: true/false}}. Everything is checked before anything is saved."""
+    j = _j()
+    if 'on' in j and not isinstance(j['on'], bool): return jsonify(error='on must be true or false'), 400
+    if 'sources' in j and j['sources'] not in assist.SOURCES: return jsonify(error='sources must be both, burst or bot'), 400
+    if 'groups' in j and not (isinstance(j['groups'], dict) and all(isinstance(v, bool) for v in j['groups'].values())): return jsonify(error='groups must be {group id: true or false}'), 400
+    if 'on' in j: st.put('wa_on', '1' if j['on'] else '0')
+    if 'sources' in j: st.put('wa_sources', j['sources'])
+    if 'groups' in j: wa.set_groups(j['groups'])
+    return jsonify(**wa.status())
+
+@app.post('/api/admin/wa/test')
+@need(admin=True)
+def admin_wa_test(u):
+    ok, why = wa.test(_j().get('jid'))
+    return (jsonify(ok=True, message=why) if ok else (jsonify(error=why), 400))
+
 @app.get('/api/assist')
 @need(verified=True)
 def assist_get(u):

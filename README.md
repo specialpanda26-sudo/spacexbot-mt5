@@ -93,6 +93,8 @@ Copy `ea/SpaceXBridge.mq5` to `MQL5/Experts/`, compile, allow WebRequest for you
     python tests/test_mail.py                     # Resend receipts and trade alerts (no network)
     python tests/test_locked.py                   # bot lock follows the server plan (needs node)
     python tests/test_pm1.py                      # phone mode: one card per setup, ended signals, never beside a bot, lot sizes, who gets the push
+    python tests/test_pm2.py                      # phone mode: burst only / bot only / both (needs node)
+    python tests/test_pm3.py                      # WhatsApp groups: bridge key, groups, .start / .stop signals, queue and log (set WA_BRIDGE_KEY on Render)
     python tools/backtest.py XAUUSD_M15.csv XAUUSD_H1.csv --solo
 The backtest ignores news lock, exposure cap and loss limits.
 
