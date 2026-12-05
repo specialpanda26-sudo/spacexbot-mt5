@@ -83,4 +83,12 @@ Do these in order after a Render deploy. Tick each one. Nothing here claims the 
 57. Switch Teach me on and say "I am new": the answer must teach ONE idea, give a made-up example and ask ONE question. It must never promise profit or tell you to buy or sell.
 58. Close and reopen the app: the language and Teach me choices must still be as you left them. Tell the next AI if any Swahili sentence sounded wrong, and the exact words.
 
+## L. Phone mode (PM1, PM2)
+59. As a subscriber (not the owner): Connect tab > Phone mode, enter a balance, turn it on. With the owner's bot sending a burst, you must see ONE card for it, not one per entry.
+60. A signal the owner's trade already closed must show the chip Ended and only a Skip button. Tapping Take on an old open one must still work inside 15 minutes.
+61. Start your Deriv bot (or Binance bot), then try to turn Phone mode on: it must refuse and name the bot. Turn the bot off: it must work.
+62. As the owner: Admin panel, near the top, the card "Phone mode: which signals to send". Choose Burst only, tap Save: a toast says Phone mode signals: Burst only.
+63. As the subscriber: the Phone mode card now says "Right now the owner sends burst signals only." Normal signals disappear from the list (ones you already took or skipped stay). A new burst signal arrives as a notification, a new normal signal does not.
+64. As the owner choose Bot signals only: the opposite. Choose Everything: both again. Write down anything that did not match.
+
 Write down every item that failed with the exact text on the screen. Give that list to the next AI together with docs/HANDOFF.md.

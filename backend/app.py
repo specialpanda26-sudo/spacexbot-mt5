@@ -537,7 +537,7 @@ def assist_get(u):
     s = assist.get(u['uid']); why = ''
     if not u['active']: why = 'Phone mode needs an active plan.'
     elif assist.other_bots(u['uid']): why = 'Your %s bot is on. Stop it first to use phone mode.' % assist.other_bots(u['uid'])[0]          # PM1: MT5, Deriv or Binance
-    out = {**s, 'active': u['active'], 'why': why}
+    out = {**s, 'active': u['active'], 'why': why, 'sources': assist.sources()}          # PM2: the owner's choice, so the card can say it
     if u['active'] and s['on']: out.update(feed=assist.feed(u['uid']), stats=assist.stats(u['uid']), running=assist.running(u['uid']))
     return jsonify(out)
 
@@ -595,6 +595,7 @@ def admin_set(u):
             if not lo <= v <= hi: return jsonify(error='%s must be between %g and %g' % (k, lo, hi)), 400
     for k in ('btc_sunday_bounce', 'btc_short_pullback', 'orb_session', 'screen_on', 'chat_on', 'no_open_cap', 'manual_close'):          # BTC 6B switches: 0 or 1 only, checked before anything is saved
         if k in j and str(j[k]) not in ('0', '1'): return jsonify(error='%s must be 0 or 1' % k), 400
+    if 'phone_sources' in j and j['phone_sources'] not in assist.SOURCES: return jsonify(error='phone_sources must be both, burst or bot'), 400          # PM2: checked before anything is saved
     for k, v in j.items():
         if k in st.DEFAULTS and k != 'plans': st.put(k, v)          # plans have their own checked route (/api/admin/plans)
     return jsonify({k: st.get(k) for k in st.DEFAULTS})
