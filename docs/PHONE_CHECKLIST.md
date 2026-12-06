@@ -99,4 +99,13 @@ Do these in order after a Render deploy. Tick each one. Nothing here claims the 
 69. When the owner's bot finds a signal: ticked groups get BUY or SELL with entry, stop loss and take profit; the log shows it with burst or bot and the status. Unticked groups get nothing.
 70. In a group, from the bot number, type .start signals: the group appears ticked in the card (after the next refresh) and the bot replies. Type .stop signals: unticked. Anyone else typing these words must do nothing.
 
+## N. WhatsApp bridge (PM5)
+71. Use a SEPARATE WhatsApp number for the bot (it can be banned). In Render add WA_BRIDGE_KEY, wait for the redeploy. In Termux: pkg install nodejs git, cd whatsapp-bridge, npm install. It must finish without errors. Write down any error line.
+72. Start it with SERVER_URL and WA_BRIDGE_KEY set (README step 3). With a wrong key it must print poll failed: HTTP 401 and keep trying; with the right key no error. If the bot's WhatsApp is on the SAME phone use PAIR_NUMBER (README step 4) and type the 8 letter code in WhatsApp > Linked devices > Link with phone number instead.
+73. After linking it prints WhatsApp connected. The Admin panel card must change to Bridge online and list the bot number's groups with their sizes (within a minute). Write down if a group name or size is wrong.
+74. Tick one test group, tick Send signals to WhatsApp groups, tap Save, tap Test: the group must receive Test message from your signal bot within about 10 seconds and the card log must show TEST and sent.
+75. In that group, from the bot number, type .stop signals: the bot must reply Signals stopped for this group and the card must untick it (within 20 seconds). Type .start signals: it replies and the card ticks it again. Ask a friend in the group to type .stop signals: NOTHING must happen.
+76. When the owner's bot finds a real signal: the ticked group must get BUY or SELL with entry, stop loss and take profit within a few seconds, ONE message per signal (a burst is one message). Check the log row says burst or bot correctly and the source choice (Everything / Burst only / Bot only) is respected.
+77. Close Termux for 15 minutes while signals come: nothing sent late afterwards (signals older than 10 minutes are dropped). Start it again: it reconnects without a new code. Then in WhatsApp > Linked devices remove the device: the bridge must say This device was logged out. Write down anything that did not match.
+
 Write down every item that failed with the exact text on the screen. Give that list to the next AI together with docs/HANDOFF.md.
