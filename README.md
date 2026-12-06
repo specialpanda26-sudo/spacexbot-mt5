@@ -95,6 +95,9 @@ Copy `ea/SpaceXBridge.mq5` to `MQL5/Experts/`, compile, allow WebRequest for you
     python tests/test_pm1.py                      # phone mode: one card per setup, ended signals, never beside a bot, lot sizes, who gets the push
     python tests/test_pm2.py                      # phone mode: burst only / bot only / both (needs node)
     python tests/test_pm3.py                      # WhatsApp groups: bridge key, groups, .start / .stop signals, queue and log (set WA_BRIDGE_KEY on Render)
+    python tests/test_pm4.py                      # WhatsApp groups admin card (needs node)
+    python tests/test_pm5.py                      # the WhatsApp bridge program, incl. a real run against the server (needs node)
+    python tests/test_pm6.py                      # phone mode and WhatsApp groups together
     python tools/backtest.py XAUUSD_M15.csv XAUUSD_H1.csv --solo
 The backtest ignores news lock, exposure cap and loss limits.
 
@@ -142,3 +145,10 @@ Render free instances spin down after 15 minutes of inactivity. The background a
 
 ## Deriv bot: what must be set on Render
 `BROKER_KEY` (16+ characters) and `DERIV_APP_ID` (your Deriv app id). Without them nothing is saved or traded, and the Platforms tile and the admin health card say so in plain words. Start/Stop the bot from the Deriv tile (Connect tab): no MT5 key is needed. Real Deriv accounts also need `DERIV_REAL=1` on Render AND Real mode chosen by the customer.
+
+## WhatsApp groups and phone mode (owner)
+
+- **Phone mode** (Connect tab): subscribers without a PC get each signal as a notification with a lot size for their own balance. In the Admin panel the card "Phone mode: which signals to send" chooses Everything, Burst only, or Bot signals only.
+- **WhatsApp groups** (Admin panel card "WhatsApp groups"): the bot's own WhatsApp number sends each signal (BUY or SELL, entry, stop loss, take profit) to the groups you tick, with a log of what was sent. In a group the bot number can type `.start signals` or `.stop signals`.
+- It needs a small program running on a phone or computer that stays on: `whatsapp-bridge/` (read `whatsapp-bridge/README.md` first: it uses an unofficial WhatsApp library, so use a separate number). Add `WA_BRIDGE_KEY` (at least 16 characters) in Render > Environment and put the same text in the bridge.
+- Details, the settings and the known gaps are in `docs/HANDOFF.md` (section "Phone mode work"). Phone checks: `docs/PHONE_CHECKLIST.md` sections L, M and N.

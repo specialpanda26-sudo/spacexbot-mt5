@@ -42,7 +42,7 @@
       state: function () {
         var d = S.d || {}, P = S.P;
         var groups = (d.groups || []).map(function (g) { return { jid: g.jid, name: g.name, size: g.size, on: g.jid in P.groups ? P.groups[g.jid] : !!g.on }; });
-        return { loaded: S.loaded, msg: S.msg, busy: S.busy, dirty: has(P), key_set: !!d.key_set, online: !!d.online, on: P.on !== undefined ? P.on : !!d.on, sources: P.sources !== undefined ? P.sources : (validSrc(d.sources) || "both"),
+        return { loaded: S.loaded, msg: S.msg, busy: S.busy, dirty: has(P), key_set: !!d.key_set, key_short: !!d.key_short, online: !!d.online, on: P.on !== undefined ? P.on : !!d.on, sources: P.sources !== undefined ? P.sources : (validSrc(d.sources) || "both"),
                  groups: groups, on_count: groups.filter(function (g) { return g.on; }).length, log: d.log || [], last_24h: d.last_24h || {} };
       },
       load: function () {
@@ -76,7 +76,7 @@
     h += '<p class="note">The bot\'s own WhatsApp number sends each signal to the groups you switch on. In a group, the bot number can also type <b>.start signals</b> or <b>.stop signals</b>.</p>';
     if (!s.loaded) return h + '<p class="note">' + esc(s.msg || "Loading...") + "</p>";
     h += '<p class="note"><span class="chip ' + (s.online ? "ok" : "") + '">' + (s.online ? "Bridge online" : "Bridge offline") + "</span> ";
-    h += !s.key_set ? 'The server has no <b>WA_BRIDGE_KEY</b> yet. Add it in Render > Environment (any long random text), put the same text in the bridge, then redeploy.' : s.online ? "Waiting messages: " + (s.last_24h.pending || 0) + ". Sent in the last 24 hours: " + (s.last_24h.sent || 0) + "." : "The bridge program is not running or cannot reach the server. Nothing is sent until it is online.";
+    h += !s.key_set ? (s.key_short ? 'The <b>WA_BRIDGE_KEY</b> on the server is too short. Use at least 16 characters (a long random text) in Render > Environment, put the same text in the bridge, then redeploy.' : 'The server has no <b>WA_BRIDGE_KEY</b> yet. Add it in Render > Environment (a long random text of at least 16 characters), put the same text in the bridge, then redeploy.') : s.online ? "Waiting messages: " + (s.last_24h.pending || 0) + ". Sent in the last 24 hours: " + (s.last_24h.sent || 0) + "." : "The bridge program is not running or cannot reach the server. Nothing is sent until it is online.";
     h += "</p>";
     h += '<label class="note" style="display:flex;gap:8px;align-items:center;font-weight:800"><input type="checkbox" data-master="1"' + (s.on ? " checked" : "") + (s.busy ? " disabled" : "") + "> Send signals to WhatsApp groups</label>";
     OPTS.forEach(function (o) {

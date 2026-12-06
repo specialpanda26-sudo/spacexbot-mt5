@@ -15,6 +15,7 @@ import hmac, os, re, time, threading
 from . import store as st, assist, strategy_info as si
 
 KEY_ENV = 'WA_BRIDGE_KEY'
+MIN_KEY = 16                 # a shorter key is treated as no key at all (a short secret can be guessed)
 CLAIM_TTL = 60               # seconds before a claimed message is offered again
 STALE = 10 * 60              # a queued signal older than this is dropped, never sent late
 PER_GROUP_HOUR = 20
@@ -32,13 +33,16 @@ def init():
     st.x('CREATE TABLE IF NOT EXISTS wa_outbox(k TEXT PRIMARY KEY,sid BIGINT,jid TEXT,side TEXT,symbol TEXT,src TEXT,text TEXT,created BIGINT,claimed BIGINT,sent BIGINT,status TEXT,tries INTEGER DEFAULT 0,err TEXT)')
 
 
-def key_set(): return bool(os.getenv(KEY_ENV, '').strip())
+def _key(): return os.getenv(KEY_ENV, '').strip()
+
+
+def key_set(): return len(_key()) >= MIN_KEY
 
 
 def key_ok(given):
     """Constant-time check of the bridge's key. No key set on the server = nobody gets in."""
-    want = os.getenv(KEY_ENV, '').strip()
-    return bool(want) and bool(given) and hmac.compare_digest(str(given).strip().encode('utf-8'), want.encode('utf-8'))
+    want = _key()
+    return len(want) >= MIN_KEY and bool(given) and hmac.compare_digest(str(given).strip().encode('utf-8'), want.encode('utf-8'))
 
 
 def master_on(): return st.get('wa_on') == '1'
@@ -174,4 +178,4 @@ def status(now=None, log=30):
     rows = [{'t': r['created'], 'side': r['side'], 'symbol': r['symbol'], 'src': r['src'], 'group': names.get(r['jid']) or r['jid'].split('@')[0], 'status': r['status'], 'err': r['err'] or ''}
             for r in st.q('SELECT created,side,symbol,src,jid,status,err FROM wa_outbox ORDER BY created DESC, k DESC LIMIT ?', (max(1, min(int(log), 100)),))]
     cnt = {r['status']: r['c'] for r in st.q('SELECT status, COUNT(*) c FROM wa_outbox WHERE created>=? GROUP BY status', (now - 86400,))}
-    return {'key_set': key_set(), 'online': bool(seen) and now - seen <= ONLINE, 'seen': seen, 'on': master_on(), 'sources': sources(), 'groups': groups, 'log': rows, 'last_24h': cnt}
+    return {'key_set': key_set(), 'key_short': bool(_key()) and not key_set(), 'online': bool(seen) and now - seen <= ONLINE, 'seen': seen, 'on': master_on(), 'sources': sources(), 'groups': groups, 'log': rows, 'last_24h': cnt}

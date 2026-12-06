@@ -100,7 +100,7 @@ Do these in order after a Render deploy. Tick each one. Nothing here claims the 
 70. In a group, from the bot number, type .start signals: the group appears ticked in the card (after the next refresh) and the bot replies. Type .stop signals: unticked. Anyone else typing these words must do nothing.
 
 ## N. WhatsApp bridge (PM5)
-71. Use a SEPARATE WhatsApp number for the bot (it can be banned). In Render add WA_BRIDGE_KEY, wait for the redeploy. In Termux: pkg install nodejs git, cd whatsapp-bridge, npm install. It must finish without errors. Write down any error line.
+71. Use a SEPARATE WhatsApp number for the bot (it can be banned). In Render add WA_BRIDGE_KEY (at least 16 characters, a long random text), wait for the redeploy. If it is shorter the Admin card says the key is too short. In Termux: pkg install nodejs git, cd whatsapp-bridge, npm install. It must finish without errors. Write down any error line.
 72. Start it with SERVER_URL and WA_BRIDGE_KEY set (README step 3). With a wrong key it must print poll failed: HTTP 401 and keep trying; with the right key no error. If the bot's WhatsApp is on the SAME phone use PAIR_NUMBER (README step 4) and type the 8 letter code in WhatsApp > Linked devices > Link with phone number instead.
 73. After linking it prints WhatsApp connected. The Admin panel card must change to Bridge online and list the bot number's groups with their sizes (within a minute). Write down if a group name or size is wrong.
 74. Tick one test group, tick Send signals to WhatsApp groups, tap Save, tap Test: the group must receive Test message from your signal bot within about 10 seconds and the card log must show TEST and sent.

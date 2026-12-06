@@ -534,7 +534,7 @@ def brokers_del(u, name):
 # ---- PM3: WhatsApp group delivery. The bridge program (the bot's own WhatsApp number) uses /api/wa/* with the secret key; the owner uses /api/admin/wa* ----
 def _wa_auth():
     """None when the bridge's key is right, else the error answer."""
-    if not wa.key_set(): return jsonify(error='The server has no WA_BRIDGE_KEY yet.'), 503
+    if not wa.key_set(): return jsonify(error='The server has no usable WA_BRIDGE_KEY yet (it must be at least 16 characters).'), 503
     if not wa.key_ok(request.headers.get('X-WA-Key', '')): return jsonify(error='bad key'), 401
     return None
 

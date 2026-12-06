@@ -28,6 +28,10 @@ T('no key, a wrong key and a key from a normal login are all refused (401) on ev
 T('the right key is accepted on every bridge route', all(call(m, p, b, K).status_code == 200 for m, p, b in bridge))
 os.environ.pop('WA_BRIDGE_KEY')
 T('with no key set on the server nobody gets in (503), not even an empty key', all(call(m, p, b, h).status_code == 503 for m, p, b in bridge for h in ({}, {'X-WA-Key': ''}, K)) and not wa.key_ok('') and not wa.key_set())
+os.environ['WA_BRIDGE_KEY'] = 'a' * 15
+T('a key shorter than 16 characters counts as no key (503 for everyone, even with the same text)', all(call(m, p, b, {'X-WA-Key': 'a' * 15}).status_code == 503 for m, p, b in bridge) and not wa.key_set() and not wa.key_ok('a' * 15) and wa.status()['key_short'] is True and wa.status()['key_set'] is False)
+os.environ['WA_BRIDGE_KEY'] = 'a' * 16
+T('a key of exactly 16 characters is accepted, and the card is told it is set', wa.key_set() and wa.key_ok('a' * 16) and not wa.key_ok('a' * 15) and call('GET', '/api/wa/outbox', None, {'X-WA-Key': 'a' * 16}).status_code == 200 and wa.status()['key_short'] is False)
 os.environ['WA_BRIDGE_KEY'] = KEY
 T('the key is compared in constant time', 'hmac.compare_digest' in open(wa.__file__ if not os.environ.get('WA_PY') else os.environ['WA_PY'], encoding='utf-8').read())
 

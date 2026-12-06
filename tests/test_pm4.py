@@ -2,7 +2,7 @@
 Run: python tests/test_pm4.py (ends N/N passed). WA_JS=path runs the card against another copy (to prove each rule's test goes red when the rule is removed)."""
 import os, sys, time, glob, re, json, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..'); DB = os.path.join(HERE, '_pm4_test.db')
-os.environ.update(DEV_AUTH='1', EA_KEY='k', ADMIN_EMAILS='boss@x.com', DB_PATH=DB, BASE_URL='http://t', SYMBOLS='XAUUSD', WA_BRIDGE_KEY='k1')
+os.environ.update(DEV_AUTH='1', EA_KEY='k', ADMIN_EMAILS='boss@x.com', DB_PATH=DB, BASE_URL='http://t', SYMBOLS='XAUUSD', WA_BRIDGE_KEY='card-test-key-1234567')
 for f in glob.glob(DB + '*'): os.remove(f)
 sys.path.insert(0, ROOT)
 from backend.app import app
@@ -57,7 +57,8 @@ function rig(o) { o = o || {}; const calls = [], toasts = []; let changes = 0; c
   const NOW = 1_800_000_000;
   const base = () => ({ loaded: true, msg: '', busy: false, dirty: false, key_set: true, online: true, on: true, sources: 'burst', groups: [{ jid: 'a@g.us', name: 'Gold', size: 12, on: true }], on_count: 1, log: [], last_24h: { pending: 2, sent: 7 } });
   { const h = V.html(base(), NOW); T('html: online, counts, master ticked, the chosen source checked, the group ticked, Save off', /Bridge online/.test(h) && /Waiting messages: 2\. Sent in the last 24 hours: 7/.test(h) && /data-master="1" checked/.test(h) && /data-src="burst" checked/.test(h) && !/data-src="both" checked/.test(h) && /data-g="a@g.us" checked/.test(h) && /data-save="1" disabled/.test(h) && /1 switched on/.test(h)); }
-  { const s = base(); s.key_set = false; s.online = false; const h = V.html(s, NOW); T('html: no key says exactly where to add it', /Bridge offline/.test(h) && /WA_BRIDGE_KEY/.test(h) && /Render > Environment/.test(h)); }
+  { const s = base(); s.key_set = false; s.online = false; const h = V.html(s, NOW); T('html: no key says exactly where to add it', /Bridge offline/.test(h) && /WA_BRIDGE_KEY/.test(h) && /Render > Environment/.test(h) && /at least 16 characters/.test(h)); }
+  { const s = base(); s.key_set = false; s.key_short = true; s.online = false; const h = V.html(s, NOW); T('html: a key that is too short says so and how long it must be', /too short/.test(h) && /at least 16 characters/.test(h) && !/has no <b>WA_BRIDGE_KEY/.test(h)); }
   { const s = base(); s.online = false; const h = V.html(s, NOW); T('html: key set but offline says the bridge is not running', /not running or cannot reach the server/.test(h) && !/WA_BRIDGE_KEY/.test(h)); }
   { const s = base(); s.groups = []; s.on_count = 0; const h = V.html(s, NOW); T('html: no groups says how they get here', /No groups yet/.test(h) && /\.start signals/.test(h) && !/data-t=/.test(h)); }
   { const s = base(); s.groups = [{ jid: 'x"y@g.us', name: '<img src=x onerror=1>', size: '<b>5</b>', on: false }]; s.msg = '<i>bad</i>'; s.log = [{ t: NOW, side: 'buy', symbol: '<s>', src: 'bot', group: '<u>g</u>', status: 'failed', err: '<b>e</b>' }]; const h = V.html(s, NOW);
