@@ -45,6 +45,8 @@ def _open(e, bk, ids, acct, bot):
     lvl = i['stops_level'] * pt
     if abs(price - sl) < lvl or abs(price - tp) < lvl: return 'inside broker stop level'
     if i['tick_value'] <= 0 or i['tick_size'] <= 0: return 'no tick value'
+    why = e.tiny_why(bk, i, acct, price, sl)          # LS5
+    if why: return why
     n = len(ids); step = i['vol_step'] or 0.01; nd = max(0, -int(math.floor(math.log10(step) + 1e-9)))
     raw = acct['balance'] * risk / 100.0 / ((abs(price - sl) / i['tick_size']) * i['tick_value'])      # risk = ONE entry's share
     try: fl = float(bk.get('lot') or 0)          # LOT1: the person chose the lot of each entry
@@ -55,7 +57,9 @@ def _open(e, bk, ids, acct, bot):
         want = int(math.floor(raw * n / i['vol_min'] + 1e-9)); lots = i['vol_min']
         if want < 2: return 'min lot too big for a group'
         want = min(want, n)
-    lots = round(min(lots, i['vol_max'], c['max_lots']), nd)
+    cap, why = e.cap_for(bk, i)          # LC2: obey the person's biggest lot (it only ever lowers the lot)
+    if why: return why
+    lots = math.floor(min(lots, i['vol_max'], cap) / step + 1e-9) * step; lots = round(lots, nd)
     placed = []
     for k, sid in enumerate(ids):
         if k >= want: e._queue(sid, 'rejected', reason='min lot: group trimmed to keep the risk'); continue

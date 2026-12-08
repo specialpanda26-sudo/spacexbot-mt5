@@ -99,6 +99,29 @@ class Engine:
         lots = round(math.floor(min(want, i['vol_max'], cap) / step + 1e-9) * step, nd)
         return lots if lots >= i['vol_min'] - 1e-12 else None
 
+    def cap_for(self, src, i):
+        """LC2: the biggest lot for this trade = the smaller of the app's own cap and the person's max_lot from the server (0 or missing = no server cap).
+        Returns (cap, None), or (None, why) when the person's biggest lot is below what the broker allows."""
+        cap = self.cfg['max_lots']
+        try: ml = float((src or {}).get('max_lot') or 0)
+        except (TypeError, ValueError): ml = 0.0
+        if ml != ml or ml < 0: ml = 0.0
+        if ml > 0:
+            if ml < i['vol_min'] - 1e-12:
+                if not (src or {}).get('max_lot_soft'): return None, 'your biggest lot is below the broker minimum lot'
+                ml = i['vol_min']          # LS1: only the safe default (0.06) is below the broker minimum: the broker's smallest lot is the smallest possible
+            cap = min(cap, ml)
+        return cap, None
+
+    def tiny_why(self, src, i, acct, price, sl):
+        """LS5: text when even the broker's smallest lot would lose more than tiny_pct % of the balance at the stop, else None (0 or missing = off)."""
+        try: pct = float((src or {}).get('tiny_pct') or 0)
+        except (TypeError, ValueError): return None
+        if pct != pct or pct <= 0 or acct['balance'] <= 0: return None
+        loss = i['vol_min'] * (abs(price - sl) / i['tick_size']) * i['tick_value']
+        if loss > acct['balance'] * pct / 100.0 + 1e-9: return 'even the smallest lot (%g) would lose $%.2f at the stop, more than %g%% of the balance' % (i['vol_min'], loss, pct)
+        return None
+
     def _place(self, sid, sig, acct, bot):
         """None = order placed; text = why it was refused. Same checks as the EA, plus bot-off and algo-trading-off."""
         c = self.cfg
@@ -119,7 +142,15 @@ class Engine:
         lvl = i['stops_level'] * pt
         if abs(price - sl) < lvl or abs(price - tp) < lvl: return 'inside broker stop level'
         if i['tick_value'] <= 0 or i['tick_size'] <= 0: return 'no tick value'
-        lots = self._lots(acct['balance'] * risk / 100.0 / ((abs(price - sl) / i['tick_size']) * i['tick_value']), i, c['max_lots'])
+        why = self.tiny_why(sig, i, acct, price, sl)          # LS5
+        if why: return why
+        cap, why = self.cap_for(sig, i)          # LC2: obey the person's biggest lot
+        if why: return why
+        want = acct['balance'] * risk / 100.0 / ((abs(price - sl) / i['tick_size']) * i['tick_value'])
+        try: fl = float(sig.get('lot') or 0)          # LS1: the person chose the lot (smallest or fixed); 0 = size by risk
+        except (TypeError, ValueError): fl = 0.0
+        if fl == fl and fl > 0: want = max(fl, i['vol_min'])
+        lots = self._lots(want, i, cap)
         if lots is None: return 'min lot would risk more than allowed'
         r = self.b.send_market(sym, side, lots, sl, tp, 'SXB%d' % sid, c['deviation'], c['magic'], i['fill'])
         if not r['ok']: return 'order failed %s' % r['retcode']

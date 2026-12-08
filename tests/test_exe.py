@@ -16,12 +16,13 @@ def T(name):
 def read(*p):
     with open(os.path.join(ROOT, *p), encoding='utf-8') as f: return f.read()
 
-def stand_ins(tk=True, mt=True):
+def stand_ins(tk=True, mt=True, wv=True):
     """Fake tkinter and MetaTrader5 so the self-test result does not depend on this computer."""
     m = {}
     t = types.ModuleType('tkinter'); t.Tk = lambda: mock.MagicMock()
     m['tkinter'] = t if tk else None
     m['MetaTrader5'] = types.ModuleType('MetaTrader5') if mt else None
+    m['webview'] = types.ModuleType('webview') if wv else None
     return mock.patch.dict(sys.modules, m)
 
 @T('selftest: everything present -> PASS written, exit 0')
@@ -35,6 +36,20 @@ def _():
     p = os.path.join(HOME, 'st2.txt')
     with stand_ins(mt=False): rc = desktop_app.selftest(p)
     t = open(p).read(); assert rc == 1 and 'FAIL MetaTrader5' in t and 'SELFTEST FAIL' in t, t
+
+@T('selftest: pywebview missing -> names it, FAIL, exit 1')
+def _():
+    p = os.path.join(HOME, 'st2b.txt')
+    with stand_ins(wv=False): rc = desktop_app.selftest(p)
+    t = open(p).read(); assert rc == 1 and 'FAIL webview' in t and 'SELFTEST FAIL' in t, t
+
+@T('selftest: on Windows the pythonnet and Edge parts are checked too')
+def _():
+    p = os.path.join(HOME, 'st2c.txt'); fake = {n: types.ModuleType(n) for n in ('clr', 'webview.platforms', 'webview.platforms.edgechromium')}
+    with stand_ins(), mock.patch.dict(sys.modules, fake), mock.patch.object(desktop_app.sys, 'platform', 'win32'): rc = desktop_app.selftest(p)
+    t = open(p).read(); assert rc == 0 and 'ok   clr' in t and 'ok   webview.platforms.edgechromium' in t, t
+    with stand_ins(), mock.patch.dict(sys.modules, dict(fake, clr=None)), mock.patch.object(desktop_app.sys, 'platform', 'win32'): rc = desktop_app.selftest(p)
+    assert rc == 1 and 'FAIL clr' in open(p).read()
 
 @T('selftest: no usable window system -> FAIL, exit 1')
 def _():
@@ -83,6 +98,29 @@ def _():
         import yaml; d = yaml.safe_load(w); assert d['jobs']['exe']['runs-on'] == 'windows-latest' and d['permissions']['contents'] == 'write'
     except ImportError: pass
 
+@T('workflow: pywebview is installed, collected and listed; the build log is checked')
+def _():
+    w = read('.github', 'workflows', 'desktop.yml'); r = read('desktop', 'requirements.txt')
+    assert re.search(r'^pywebview', r, re.M)
+    for need in ('--collect-all webview', '--collect-all pythonnet', '--collect-all clr_loader', '--hidden-import clr', '--hidden-import desktop.webwin',
+                 'logs/pyinstaller.txt', 'logs/pip-list.txt', 'Check the build logs', 'if: always()', 'tests/test_webwin.py'): assert need in w, need
+    assert w.index('Check the build logs') < w.index('Self-test the finished exe')
+    assert "'webview'" in read('desktop_app.py')
+
+@T('workflow: the log check really catches a missing part and passes a clean log')
+def _():
+    w = read('.github', 'workflows', 'desktop.yml'); i = w.index('Check the build logs'); body = w[w.index('run: |', i) + 6:w.index('- name:', i)]
+    body = '\n'.join(l[10:] for l in body.splitlines()); b = shutil.which('bash')
+    if not b: return
+    def run(log, warn=True):
+        d = tempfile.mkdtemp(dir=HOME); os.makedirs(os.path.join(d, 'logs'))
+        open(os.path.join(d, 'logs', 'pyinstaller.txt'), 'w').write(log)
+        return subprocess.run([b, '-c', body], cwd=d, capture_output=True, text=True).returncode
+    assert run('123 INFO: Collecting webview\n') == 0
+    assert run('123 INFO: nothing here\n') == 1
+    assert run('9 ERROR: boom\n1 INFO: webview\n') == 1
+    assert run("5 WARNING: Hidden import 'desktop.webwin' not found\n1 INFO: webview\n") == 1
+
 @T('workflow: the Android release is still the "latest" one, so its download link keeps working')
 def _():
     a = read('.github', 'workflows', 'android.yml'); assert 'make_latest: true' in a
@@ -116,6 +154,21 @@ def _():
            "run(W,{isNativePlatform:function(){return true}}),run('Mozilla/5.0 (Windows NT 10.0) AppleWebKit; wv)')];console.log(out.join(','))")
     f = os.path.join(HOME, 'drive.js'); open(f, 'w').write(drv)
     r = subprocess.run([n, f], capture_output=True, text=True); assert r.stdout.strip() == '1,0,0,0,0,0', (r.stdout, r.stderr[:200])
+
+@T('footer button: a Windows PC gets the Windows app, a phone or other computer keeps the Android one, the Android app sees none')
+def _():
+    h = read('static', 'index.html'); i = h.index('var a=document.getElementById("apkDl")'); s = h[h.rindex('<script>', 0, i) + 8:h.index('</script>', i)]
+    assert 'desktop-latest/spacexbot-desktop.exe' in s and 'Download Windows app' in s
+    n = shutil.which('node')
+    if not n: return
+    drv = ("function run(ua, cap){var a={hidden:true,href:'APK',lastChild:{nodeValue:'Download Android app'}};"
+           "(function(window,navigator,document){" + s + "})({Capacitor:cap},{userAgent:ua},{getElementById:function(){return a}});"
+           "return a.hidden+'|'+a.href.split('/').pop()+'|'+a.lastChild.nodeValue}"
+           "var W='Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120';"
+           "console.log([run(W),run('Mozilla/5.0 (Linux; Android 14; Pixel) Chrome/120 Mobile'),run('Mozilla/5.0 (Macintosh; Intel Mac OS X)'),run('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)'),run(W,{isNativePlatform:function(){return true}})].join('\\n'))")
+    f = os.path.join(HOME, 'foot.js'); open(f, 'w').write(drv)
+    r = subprocess.run([n, f], capture_output=True, text=True); o = r.stdout.strip().split('\n')
+    assert o == ['false|spacexbot-desktop.exe|Download Windows app', 'false|APK|Download Android app', 'false|APK|Download Android app', 'true|APK|Download Android app', 'true|APK|Download Android app'], (o, r.stderr[:200])
 
 @T('connect tab: link points at the same file name the workflow builds')
 def _():

@@ -4,7 +4,8 @@
 //| and add your Render URL to the list. Attach to ANY chart.        |
 //+------------------------------------------------------------------+
 #property strict
-#property version "1.22"
+#property version "1.26"
+#define EA_VERSION "1.26"          // keep the same as #property version above: it is sent to the app so the app can say Up to date / Update available
 #include <Trade\Trade.mqh>
 
 input string ServerUrl      = "https://your-service.onrender.com"; // no trailing slash
@@ -119,7 +120,7 @@ double StakeLots(const string sym, bool buy, double price, double sl, double sta
    return (lots >= mn) ? lots : 0;
 }
 
-void Execute(long id, string canon, string side, double sl, double tp, double riskPct, double stakePct = 0, double stakeMaxRisk = 10)
+void Execute(long id, string canon, string side, double sl, double tp, double riskPct, double stakePct = 0, double stakeMaxRisk = 10, double maxLot = 0, double fixedLot = 0, double maxLotSoft = 0, double tinyPct = 0)
 {
    if(!IsDemo() && !AllowLive){ Reject(id, "live account blocked (AllowLive=false)"); return; }
    string sym = canon + SymbolSuffix;
@@ -135,14 +136,20 @@ void Execute(long id, string canon, string side, double sl, double tp, double ri
    if(MathAbs(price - sl) < stopLvl || MathAbs(price - tp) < stopLvl){ Reject(id, "inside broker stop level"); return; }
    double tv = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE), ts = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_SIZE);
    if(tv <= 0 || ts <= 0){ Reject(id, "no tick value"); return; }
+   if(tinyPct > 0)
+   {  // LS5: tiny-account check: even the broker's smallest lot must not lose more than tinyPct % of the balance at the stop
+      double balT = AccountInfoDouble(ACCOUNT_BALANCE), minLoss = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN) * (MathAbs(price - sl) / ts) * tv;
+      if(balT > 0 && minLoss > balT * tinyPct / 100.0 + 1e-9){ Reject(id, "even the smallest lot would lose $" + DoubleToString(minLoss, 2) + " at the stop, more than " + DoubleToString(tinyPct, 1) + "% of the balance"); return; }
+   }
    double riskMoney = AccountInfoDouble(ACCOUNT_BALANCE) * riskPct / 100.0;
    double lots = riskMoney / ((MathAbs(price - sl) / ts) * tv);
    double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP), mn = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN), mx = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
-   lots = MathFloor(lots / step) * step;
+   if(fixedLot > 0) lots = MathMax(fixedLot, mn);          // LS1: the person chose the lot (smallest or fixed); 0 = size by risk
+   lots = MathFloor(lots / step + 1e-9) * step;
    if(lots < mn){ Reject(id, "min lot would risk more than allowed"); return; }
    lots = MathMin(lots, MathMin(mx, MaxLots));
    string cm = "SXB" + (string)id;
-   if(StakeOn && stakePct > 0)
+   if(StakeOn && stakePct > 0 && fixedLot <= 0)          // LS1: a lot the person chose is never raised by a big stake
    {
       stakePct = MathMin(stakePct, 50.0); stakeMaxRisk = MathMax(0.5, MathMin(stakeMaxRisk, 25.0));
       if(BigStakeOpen()) Print("Signal ", id, ": a big-stake trade is already open, this one uses normal sizing");
@@ -152,6 +159,11 @@ void Execute(long id, string canon, string side, double sl, double tp, double ri
          if(sl2 > 0 && sl2 > lots){ lots = sl2; cm += "S"; Print("Signal ", id, ": big stake, ", DoubleToString(lots, 2), " lots (about ", DoubleToString(stakePct, 1), "% of the balance as margin, loss at the stop capped at ", DoubleToString(stakeMaxRisk, 1), "%)"); }
          else Print("Signal ", id, ": big stake not possible (lot size, margin or loss cap), normal sizing");
       }
+   }
+   if(maxLot > 0)
+   {  // LC2: the person's biggest lot for any one trade (0 = no cap). It comes last, so it also limits a big-stake trade.
+      if(maxLot < mn - 1e-12){ if(maxLotSoft > 0) maxLot = mn; else { Reject(id, "your biggest lot is below the broker minimum lot"); return; } }          // LS1: the safe default never blocks a trade
+      if(lots > maxLot + 1e-12){ lots = MathFloor(maxLot / step + 1e-9) * step; Print("Signal ", id, ": lot cut to your biggest lot, ", DoubleToString(lots, 2)); }
    }
    trade.SetExpertMagicNumber(Magic); trade.SetDeviationInPoints(Deviation); trade.SetTypeFillingBySymbol(sym);
    bool ok = buy ? trade.Buy(lots, sym, 0, sl, tp, cm) : trade.Sell(lots, sym, 0, sl, tp, cm);
@@ -174,7 +186,7 @@ long CmGid(const string cm){ int p = StringFind(cm, "G", 3); return (StringFind(
 string GV(const string k, long gid){ return "SXB_" + k + (string)gid; }
 void RejectAll(const long &ids[], string why){ for(int i = 0; i < ArraySize(ids); i++) Reject(ids[i], why); }
 
-void ExecuteBasket(long gid, string canon, string side, double sl, double tp, double riskPct, double each, int gb, string idsCsv, double grpTgt, double lossPct, double fixedLot = 0)
+void ExecuteBasket(long gid, string canon, string side, double sl, double tp, double riskPct, double each, int gb, string idsCsv, double grpTgt, double lossPct, double fixedLot = 0, double maxLot = 0, double maxLotSoft = 0, double tinyPct = 0)
 {
    string idl[]; int n = StringSplit(idsCsv, ',', idl); if(n <= 0) return;
    long ids[]; ArrayResize(ids, n); for(int i = 0; i < n; i++) ids[i] = (long)StringToInteger(idl[i]);
@@ -192,6 +204,11 @@ void ExecuteBasket(long gid, string canon, string side, double sl, double tp, do
    if(MathAbs(price - sl) < stopLvl || MathAbs(price - tp) < stopLvl){ RejectAll(ids, "inside broker stop level"); return; }
    double tv = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE), ts = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_SIZE);
    if(tv <= 0 || ts <= 0){ RejectAll(ids, "no tick value"); return; }
+   if(tinyPct > 0)
+   {  // LS5: tiny-account check for the whole group
+      double balT = AccountInfoDouble(ACCOUNT_BALANCE), minLoss = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN) * (MathAbs(price - sl) / ts) * tv;
+      if(balT > 0 && minLoss > balT * tinyPct / 100.0 + 1e-9){ RejectAll(ids, "even the smallest lot would lose $" + DoubleToString(minLoss, 2) + " at the stop, more than " + DoubleToString(tinyPct, 1) + "% of the balance"); return; }
+   }
    // riskPct is ONE entry's share (the server already split the normal risk of one trade across the group)
    double riskMoney = AccountInfoDouble(ACCOUNT_BALANCE) * riskPct / 100.0;
    double lotsRaw = riskMoney / ((MathAbs(price - sl) / ts) * tv);
@@ -205,6 +222,11 @@ void ExecuteBasket(long gid, string canon, string side, double sl, double tp, do
       if(want > n) want = n;
    }
    lots = MathMin(lots, MathMin(mx, MaxLots));
+   if(maxLot > 0)
+   {  // LC2: the person's biggest lot for any one trade (0 = no cap): every entry of the group is cut to it
+      if(maxLot < mn - 1e-12){ if(maxLotSoft > 0) maxLot = mn; else { RejectAll(ids, "your biggest lot is below the broker minimum lot"); return; } }          // LS1
+      if(lots > maxLot + 1e-12) lots = MathFloor(maxLot / step + 1e-9) * step;
+   }
    trade.SetExpertMagicNumber(Magic); trade.SetDeviationInPoints(Deviation); trade.SetTypeFillingBySymbol(sym);
    double balBefore = AccountInfoDouble(ACCOUNT_BALANCE);
    long okId[]; ulong okTk[]; double okPx[]; ArrayResize(okId, n); ArrayResize(okTk, n); ArrayResize(okPx, n); int k = 0;
@@ -317,10 +339,32 @@ void ManageBaskets()
 int OnInit()
 {
    EventSetMillisecondTimer(BasketCheckMs);
-   Print("SpaceXBridge started. Demo account: ", IsDemo(), "  AllowLive: ", AllowLive);
+   Print("SpaceXBridge ", EA_VERSION, " started. Demo account: ", IsDemo(), "  AllowLive: ", AllowLive);
    return INIT_SUCCEEDED;
 }
-void OnDeinit(const int reason){ EventKillTimer(); }
+void OnDeinit(const int reason){ EventKillTimer(); Comment(""); }
+
+//--- 1.26: update notice. An EA cannot rewrite and compile itself, so it only tells you. Re-paste the code from the app, then compile (F7).
+bool VersionNewer(const string latest, const string mine)
+{
+   string a[], b[]; int na = StringSplit(latest, '.', a), nb = StringSplit(mine, '.', b);
+   if(na < 1 || nb < 1) return false;
+   for(int i = 0; i < MathMax(na, nb); i++)
+   {
+      long x = (i < na) ? StringToInteger(a[i]) : 0, y = (i < nb) ? StringToInteger(b[i]) : 0;
+      if(x != y) return x > y;
+   }
+   return false;
+}
+string noticedVersion = "";
+void CheckUpdate(const string latest)
+{
+   if(latest == "" || !VersionNewer(latest, EA_VERSION)) { if(noticedVersion != "") { Comment(""); noticedVersion = ""; } return; }
+   Comment("SpaceXBridge " + EA_VERSION + ": a newer version (" + latest + ") is ready. Open the app, tap Copy code, paste it in MetaEditor, press F7.");
+   if(noticedVersion == latest) return;          // one line in the Experts tab per new version, not one every poll
+   noticedVersion = latest;
+   Print("SpaceXBridge update available: you have ", EA_VERSION, ", newest is ", latest, ". Open the app, tap Copy code, paste it into SpaceXBridge.mq5 in MetaEditor and press F7.");
+}
 
 void PollServer();
 void OnTimer()
@@ -349,7 +393,7 @@ void PollServer()
 {
    string acct = "{\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2)
                + ",\"open\":" + (string)OurPositions() + ",\"demo\":" + (IsDemo() ? "true" : "false") + ",\"allow_live\":" + (AllowLive ? "true" : "false")
-               + ",\"login\":" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + SymJson() + "}";
+               + ",\"login\":" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + ",\"ver\":\"" + EA_VERSION + "\"" + SymJson() + "}";
    string bars = "";
    if(TimeLocal() - lastBars >= BarsPushSeconds || firstPush)
    {
@@ -366,19 +410,20 @@ void PollServer()
    string res = Post("/api/ea/sync", "{\"account\":" + acct + bars + "}");
    if(res == "") return;
    if(bars != "") firstPush = false;
+   CheckUpdate(JStr(res, "ea_latest"));                                                 // 1.26: the server says the newest EA version; we only warn, we never change ourselves
    QuickUsd = StringToDouble(JStr(res, "qp"));                                         // QP1: 0 when the person has it off (or an old server sends nothing)
    long bgid = (long)StringToInteger(JStr(res, "gid"));
    if(bgid > 0)   // a burst group arrived: all its entries at once
    {
       ExecuteBasket(bgid, JStr(res, "symbol"), JStr(res, "side"), StringToDouble(JStr(res, "sl")), StringToDouble(JStr(res, "tp")),
                     StringToDouble(JStr(res, "risk_pct")), StringToDouble(JStr(res, "each")), (int)StringToInteger(JStr(res, "gb")), JStr(res, "ids"),
-                    StringToDouble(JStr(res, "tgt")), StringToDouble(JStr(res, "loss")), StringToDouble(JStr(res, "lot")));
+                    StringToDouble(JStr(res, "tgt")), StringToDouble(JStr(res, "loss")), StringToDouble(JStr(res, "lot")), StringToDouble(JStr(res, "max_lot")), StringToDouble(JStr(res, "max_lot_soft")), StringToDouble(JStr(res, "tiny_pct")));
       return;
    }
    long id = (long)StringToInteger(JStr(res, "id"));
    if(id > 0 && StringFind(res, "\"signal\":null") < 0)
       Execute(id, JStr(res, "symbol"), JStr(res, "side"), StringToDouble(JStr(res, "sl")), StringToDouble(JStr(res, "tp")), StringToDouble(JStr(res, "risk_pct")),
-               StringToDouble(JStr(res, "stake_pct")), StringToDouble(JStr(res, "stake_max_risk_pct")));
+               StringToDouble(JStr(res, "stake_pct")), StringToDouble(JStr(res, "stake_max_risk_pct")), StringToDouble(JStr(res, "max_lot")), StringToDouble(JStr(res, "lot")), StringToDouble(JStr(res, "max_lot_soft")), StringToDouble(JStr(res, "tiny_pct")));
 }
 
 //--- report closes (SL/TP/manual) back to the backend

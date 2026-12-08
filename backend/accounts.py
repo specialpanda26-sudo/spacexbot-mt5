@@ -77,3 +77,5 @@ def erase(uid):
     st.x('DELETE FROM broker_links WHERE uid=?', (uid,)); st.x('DELETE FROM links WHERE uid=?', (uid,)); st.x('DELETE FROM signals WHERE uid=?', (uid,))     # their MT5 link and their trade history
     from . import assist; assist.drop(uid)                                                           # their phone-mode settings and log
     st.x('DELETE FROM push_tokens WHERE uid=?', (uid,)); st.x('DELETE FROM push_log WHERE uid=?', (uid,))     # their phones
+    from . import chatsave; chatsave.clear(uid)          # CH8: their saved chats
+    from . import stratlab; stratlab.clear(uid)          # CH13: their saved strategies

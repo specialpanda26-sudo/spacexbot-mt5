@@ -4,7 +4,7 @@ app, then log how it ended. Nothing here places a trade, and nothing here needs 
 
 Needs the owner's own signal feed to be running (the owner's EA or desktop app online). No feed = no signals to hand out.
 Data: assist (one row per person: on/off, balance, risk) and assist_log (one row per person per signal: taken or skipped, result)."""
-import math, os, time, threading
+import json, math, os, time, threading
 from . import store as st, links, strategy_info as si, risk
 
 WINDOW = 15 * 60                 # a signal can be taken for 15 minutes after it was found; later the price has probably moved
@@ -24,6 +24,14 @@ def btc_contract():
     except (TypeError, ValueError): return 1.0
     return x if math.isfinite(x) and 0 < x <= 1000 else 1.0
 
+def crypto_contract(sym):
+    """Coins per 1.00 lot for a crypto market: Bitcoin uses btc_contract(); any other coin uses the setting contract_<BASE> (e.g. contract_ETHUSD), else 1."""
+    b = risk.crypto_base(sym)
+    if b == 'BTCUSD' or not b: return btc_contract()
+    try: x = float(st.get('contract_' + b) or 1.0)
+    except (TypeError, ValueError): return 1.0
+    return x if math.isfinite(x) and 0 < x <= 100000 else 1.0
+
 def init():
     """Create the two tables. Same SQL on SQLite and Postgres; safe to run on every boot."""
     st.x('CREATE TABLE IF NOT EXISTS assist(uid TEXT PRIMARY KEY,enabled INTEGER DEFAULT 0,balance DOUBLE PRECISION,risk DOUBLE PRECISION,updated BIGINT)')
@@ -39,7 +47,7 @@ def per_lot_loss(sym, entry, sl):
     """USD lost by 1.00 lot if price travels from entry to sl, or None when the symbol's contract is not known."""
     s = str(sym or '').upper(); d = abs(float(entry) - float(sl))
     if s in _CONTRACT: return d * _CONTRACT[s]
-    if risk.is_crypto(s): return d * btc_contract()                 # BTCUSD, BTCUSDm, BTCUSD.a: NOT a forex pair
+    if risk.is_crypto(s): return d * crypto_contract(s)             # BTCUSD, ETHUSDm, BTCUSD.a: NOT a forex pair
     if len(s) == 6 and s.isalpha():
         if s[3:] == 'USD': return d * _FX                           # EURUSD, GBPUSD, AUDUSD: quote currency is USD
         if s[:3] == 'USD' and float(entry) > 0: return d * _FX / float(entry)       # USDJPY, USDCHF, USDCAD: loss is in the quote currency
@@ -71,6 +79,13 @@ def get(uid):
 
 def is_on(uid): return get(uid)['on']
 
+def other_bots(uid):          # PM1: every bot of this person that would trade the same signals (phone mode must never run beside one)
+    from . import brokers as bk
+    out = ['MT5'] if links.bot_on(uid) else []
+    for n in ('Deriv', 'Binance'):
+        if bk.bot_flag(uid, n) is True: out.append(n)
+    return out
+
 def save(uid, on=None, balance=None, risk=None):
     """Only the fields that are given change. Raises ValueError(plain words)."""
     cur = get(uid); b, r = cur['balance'], cur['risk']
@@ -85,7 +100,8 @@ def save(uid, on=None, balance=None, risk=None):
         if not (RISK_MIN <= r <= RISK_MAX): raise ValueError('Risk must be between %s and %s percent.' % (RISK_MIN, RISK_MAX))
         r = round(r, 2)
     if on is True:
-        if links.bot_on(uid): raise ValueError('Stop your MT5 bot first, so the same signal is not traded twice.')
+        ob = other_bots(uid)          # PM1: MT5, Deriv or Binance
+        if ob: raise ValueError('Stop your %s bot first, so the same signal is not traded twice.' % ob[0])
         if b is None: raise ValueError('Enter your account balance first, so the lot sizes fit you.')
     en = cur['on'] if on is None else bool(on)
     st.x('INSERT INTO assist(uid,enabled,balance,risk,updated) VALUES(?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET enabled=excluded.enabled,balance=excluded.balance,risk=excluded.risk,updated=excluded.updated',
@@ -99,19 +115,47 @@ def _owner_outcome(pnl):
     if pnl is None: return None
     return 'win' if pnl > 0 else 'loss' if pnl < 0 else 'even'
 
+SOURCES = ('both', 'burst', 'bot')          # PM2: what phone mode gets, chosen by the owner (kv phone_sources): both, burst only, or the normal bot signals only (no burst)
+
+def sources():
+    v = st.get('phone_sources'); return v if v in SOURCES else 'both'
+
+def burst_set(ids):
+    """PM2: which of these signal ids start a BURST group (kv bg:<id> has kind quick or big). A normal multi-entry group also has a bg key (kind multi): that is NOT a burst."""
+    ids = [int(i) for i in ids]
+    if not ids: return set()
+    out = set()
+    for r in st.q('SELECT k,v FROM kv WHERE k IN (%s)' % ','.join('?' * len(ids)), tuple('bg:%d' % i for i in ids)):
+        try: j = json.loads(r['v'] or 'null')
+        except ValueError: continue
+        if isinstance(j, dict) and j.get('k') in ('quick', 'big'): out.add(int(str(r['k'])[3:]))
+    return out
+
+def wanted(is_burst, src=None):
+    """PM2: does the owner's choice include this kind of signal?"""
+    src = src or sources(); return src == 'both' or (src == 'burst') == bool(is_burst)
+
+LEADER = "(grp IS NULL OR grp=id)"          # PM1: a burst or multi-entry group is ONE setup, shown and taken once (the first entry); the other entries are never shown
+
+def ended(r):
+    """PM1: the owner's trade already finished (stop or target hit, or closing). Taking it now would be taking a result that is already known."""
+    return (r.get('status') in ('closed', 'closing')) or r.get('pnl') is not None
+
 def feed(uid, now=None):
     """The owner's recent signals as this person sees them, newest first. state: new (can be taken), late (window passed), taken, skipped, done."""
     now = now or time.time(); s = get(uid)
-    rows = st.q("SELECT id,symbol,side,entry,sl,tp,strategy,score,status,created,pnl FROM signals WHERE COALESCE(uid,'')='' AND created>=? AND status<>'rejected' ORDER BY id DESC LIMIT ?",
-                (int(now - FEED_AGE), FEED_MAX))
+    rows = st.q("SELECT id,symbol,side,entry,sl,tp,strategy,score,status,created,pnl FROM signals WHERE COALESCE(uid,'')='' AND created>=? AND status<>'rejected' AND " + LEADER + " ORDER BY id DESC LIMIT ?",
+                (int(now - FEED_AGE), FEED_MAX * 10))          # PM2: look at more, then keep the kinds the owner sends (burst leaders must not push the others out)
     logs = {r['sid']: r for r in st.q('SELECT sid,action,lots,outcome,pnl FROM assist_log WHERE uid=?', (uid,))} if rows else {}
-    out = []
+    out = []; bs = burst_set([r['id'] for r in rows]); src = sources()
     for r in rows:
-        lg = logs.get(r['id']); until = r['created'] + WINDOW
-        state = ('done' if lg['outcome'] else lg['action']) if lg else ('new' if now < until else 'late')
+        lg = logs.get(r['id']); until = r['created'] + WINDOW; isb = r['id'] in bs
+        if not lg and not wanted(isb, src): continue          # PM2: hidden unless the person already took or skipped it (they still need to log the result)
+        if len(out) >= FEED_MAX: break
+        state = ('done' if lg['outcome'] else lg['action']) if lg else ('ended' if ended(r) else 'new' if now < until else 'late')          # PM1: ended = the owner's trade already finished
         sz = size(r['symbol'], r['entry'], r['sl'], r['tp'], s['balance'], s['risk']) if s['balance'] else {'lots': None, 'why': 'Enter your balance to see a lot size.'}
         out.append({'id': r['id'], 'symbol': r['symbol'], 'side': r['side'], 'entry': r['entry'], 'sl': r['sl'], 'tp': r['tp'], 'strategy': r['strategy'], 'strategy_name': si.label(r['strategy']), 'score': r['score'],
-                    'created': r['created'], 'valid_until': until, 'state': state, 'size': sz, 'owner': _owner_outcome(r['pnl']),
+                    'created': r['created'], 'valid_until': until, 'source': 'burst' if isb else 'bot', 'state': state, 'size': sz, 'owner': _owner_outcome(r['pnl']),
                     'mine': {'lots': lg['lots'], 'outcome': lg['outcome'], 'pnl': lg['pnl']} if lg else None})
     return out
 
@@ -134,7 +178,7 @@ def running(uid, now=None):
 def _signal(sid):
     try: sid = int(sid)
     except (TypeError, ValueError): raise ValueError('Unknown signal.')
-    r = st.q("SELECT id,symbol,side,entry,sl,tp,created FROM signals WHERE id=? AND COALESCE(uid,'')='' AND status<>'rejected'", (sid,), True)
+    r = st.q("SELECT id,symbol,side,entry,sl,tp,created,status,pnl FROM signals WHERE id=? AND COALESCE(uid,'')='' AND status<>'rejected' AND " + LEADER, (sid,), True)          # PM1: the other entries of a group are not signals of their own
     if not r: raise ValueError('Unknown signal.')
     return r
 
@@ -146,6 +190,8 @@ def take(uid, sid, now=None, acct=None):
     acct = ACCTS.get(str(acct or '').strip().lower())
     now = now or time.time(); sg = _signal(sid); lg = _log(uid, sg['id'])
     if lg and lg['action'] == 'taken': return {'ok': True, 'repeat': True}
+    if ended(sg): raise ValueError('This signal has already ended (the stop or the target was hit). Skip it.')          # PM1
+    if not wanted(sg['id'] in burst_set([sg['id']])): raise ValueError('The owner is not sending this kind of signal to phone mode right now.')          # PM2
     if now > sg['created'] + WINDOW: raise ValueError('Too late: this signal is over %d minutes old and the price has probably moved.' % (WINDOW // 60))
     s = get(uid); z = size(sg['symbol'], sg['entry'], sg['sl'], sg['tp'], s['balance'], s['risk']) if s['balance'] else {'lots': None}
     if lg: st.x("UPDATE assist_log SET action='taken',ts=?,lots=?,acct=? WHERE uid=? AND sid=?", (int(now), z.get('lots'), acct, uid, sg['id']))      # changed their mind after skipping
@@ -180,14 +226,15 @@ def audience(now=None):
     """Phone-mode people who should hear about a new owner signal: switched on, plan active, not the owner, not running their own MT5 bot."""
     now = now or time.time(); ad = _admins(); out = []
     for r in st.q('SELECT a.uid AS uid,a.balance AS balance,a.risk AS risk,u.email AS email,u.plan_until AS pu FROM assist a JOIN users u ON u.uid=a.uid WHERE a.enabled=1'):
-        if (r['pu'] or 0) > now and (r['email'] or '').lower() not in ad and not links.bot_on(r['uid']): out.append(r)
+        if (r['pu'] or 0) > now and (r['email'] or '').lower() not in ad and not other_bots(r['uid']): out.append(r)          # PM1: not beside any bot
     return out
 
 def announce_now(sid, now=None):
     """Send the 'signal found' push (kind 7) to every phone-mode person, each with their own lot size. Returns how many were sent."""
     from . import push; from .pushcopy import compose
-    sg = st.q("SELECT id,symbol,side,entry,sl,tp,strategy FROM signals WHERE id=? AND COALESCE(uid,'')=''", (sid,), True)
-    if not sg or not push.configured(): return 0
+    sg = st.q("SELECT id,symbol,side,entry,sl,tp,strategy,status,pnl,created FROM signals WHERE id=? AND COALESCE(uid,'')='' AND status<>'rejected' AND " + LEADER, (sid,), True)          # PM1: never a rejected setup, never a group's other entries
+    if not sg or not push.configured() or ended(sg) or (now or time.time()) > sg['created'] + WINDOW: return 0          # PM1: nothing to take any more
+    if not wanted(sg['id'] in burst_set([sg['id']])): return 0          # PM2: the owner chose the other kind
     n = 0
     for p in audience(now):
         z = size(sg['symbol'], sg['entry'], sg['sl'], sg['tp'], p['balance'], p['risk']) if p['balance'] else {'lots': None}

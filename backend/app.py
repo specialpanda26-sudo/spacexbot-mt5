@@ -1,11 +1,16 @@
 import os, re, time, json, hmac, threading, functools
-from flask import Flask, request, jsonify, send_from_directory, Response, redirect
+from flask import Flask, request, jsonify, send_from_directory, Response, redirect, stream_with_context
 from . import automode
 from . import store as st, botstate, notifart, bars, brain, risk, sbauth, news, stats, accounts, push, links, assist, learn, payments as pay, adminpass as ap, strategy_info as si, reason as rsn, regime as rgm, feed, alerts, brokers as bk, deriv, livestats, limits, journal, bridge, pnlcard, tradeview, pnlreset, connwhy, activity
 
 app = Flask(__name__, static_folder='../static', static_url_path='/static'); app.json.compact = True
 from . import screenread
-st.init(); assist.init(); screenread.init()
+from . import chatmodel          # CH3: the chat brain
+from . import chatsave          # CH8: saved chats per person
+from . import stratlab          # CH13: Strategy Lab (saved strategies per person)
+from . import chatextra          # CH14: explain a trade, daily summary, risk coach, Teach me, Swahili / English
+from . import wa          # PM3: WhatsApp group delivery (the bridge program talks to /api/wa/*)
+st.init(); st.nolimits_once(); assist.init(); screenread.init(); chatmodel.init(); chatsave.init(); stratlab.init(); wa.init()          # CH13, PM3
 try:          # one-time cleanup: the old "Trade on" limit is gone, so forget its saved choice and the "paused" note it left on each broker
     st.x("DELETE FROM kv WHERE k LIKE 'trade_on:%'")
     for _r in st.q("SELECT k,v FROM kv WHERE k LIKE 'why:%'") or []:
@@ -18,8 +23,13 @@ def _boom(e):
     if isinstance(e, HTTPException): return e
     import traceback; print('500', request.path, repr(e)[:300]); traceback.print_exc(); return jsonify(error='Something hiccuped (%s). Please try again.' % type(e).__name__), 500
 EA_KEY = os.getenv('EA_KEY', ''); ADMINS = {e.strip().lower() for e in os.getenv('ADMIN_EMAILS', '').split(',') if e.strip()}
-from . import manual_close, burst_scope, btc_switch, course, roadmap, guide, deriv_oauth, testlab
+from . import manual_close, burst_scope, btc_switch, markets, course, roadmap, guide, deriv_oauth, testlab
 from . import quickprofit          # QP1: take small profits
+from . import recount          # WK1: recount open trades
+from . import mt5_markets          # PL6: which markets this account's MT5 bot trades
+from . import eafile          # EA1: the SpaceXBridge code and its version, served inside the app
+from . import openrisk          # Section 2: total stop-loss ceiling for a managed account size
+from . import inbox as inbox_mod          # TB1: in-app notification inbox
 from . import userlim, risk_alerts, system_alerts, report_alerts, nudge_alerts, security_alerts, lag, multi, automarkets, prefs, scale, burst, burst_free, burst_look, groupcap, cycle, authmail, binance, binance_bot, stake, envcheck, presets, streakreq, sharecode
 _last_scan = {}
 
@@ -138,8 +148,8 @@ def _scan_tf(sym, uid, tf, hi):
     if st.get(key) == str(m15[-1]['t']): return          # already evaluated this candle
     st.put(key, m15[-1]['t'])
     ok, why = risk.global_gate(uid=uid)
-    if ok and risk.crypto_open() and risk.weekend_skip(sym): ok, why = False, 'weekend/Friday-night risk'          # the gate passed only because a BTC market is listed: gold and forex still wait
-    if ok and risk.weekday_skip(sym): return          # B1: Bitcoin weekends-only mode, Bitcoin rests on weekdays
+    if ok and risk.crypto_open(uid) and risk.weekend_skip(sym): ok, why = False, 'weekend/Friday-night risk'          # the gate passed only because a BTC market is listed: gold and forex still wait
+    if ok and risk.weekday_skip(sym, uid=uid): return          # B1: Bitcoin weekends-only mode, Bitcoin rests on weekdays
     if not ok: botstate.note(uid, sym, 'gate', why); risk_alerts.gate(uid, why, sym); return
     risk_alerts.watch(uid)
     off = {x for x in (st.get('strategies_off') or '').split(',') if x}
@@ -155,9 +165,11 @@ def _scan_tf(sym, uid, tf, hi):
     ok, why = risk.symbol_gate(sym, s['side'], uid=uid)
     if not ok: print('skip', sym, s['side'], why); botstate.note(uid, sym, 'skip', why); risk_alerts.gate(uid, why, sym); return
     n = multi.entries(uid, s['score'], s['strategy']); base = links.risk(uid) if uid else st.fget('risk_pct')          # R8: 1 unless the owner allows more and the setup is strong
+    n, rp = openrisk.fit(uid, base, n)          # Section 2: a managed size opens fewer entries so ALL open entries together stay under the stop-loss ceiling; unmanaged = exactly as before
+    if n < 1: botstate.note(uid, sym, 'gate', 'open stop-loss ceiling reached'); return
     rz = rsn.pack(s)
     sid = st.x('INSERT INTO signals(symbol,side,entry,sl,tp,risk_pct,strategy,score,status,created,uid,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-         (sym, s['side'], s['entry'], s['sl'], s['tp'], multi.share(base, n), s['strategy'], s['score'], 'pending', int(time.time()), uid or None, rz))
+         (sym, s['side'], s['entry'], s['sl'], s['tp'], rp, s['strategy'], s['score'], 'pending', int(time.time()), uid or None, rz))
     sbauth.notify(f"{s['side'].upper()} {sym}", si.alert_body(s['strategy'], s['entry'], s['sl'], s['tp']), key=f'sig{sid}-new', only=uid or None)
     lag.created(sid, m15[-1]['t'], uid)
     if n <= 1: stake.mark(sid, uid, s.get('score'), s.get('adx'))          # Section 1: bigger Deriv stake on strong setups
@@ -166,25 +178,25 @@ def _scan_tf(sym, uid, tf, hi):
         st.x('UPDATE signals SET grp=? WHERE id=?', (sid, sid))
         for _ in range(n - 1):
             sib = st.x('INSERT INTO signals(symbol,side,entry,sl,tp,risk_pct,strategy,score,status,created,uid,grp,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (sym, s['side'], s['entry'], s['sl'], s['tp'], multi.share(base, n), s['strategy'], s['score'], 'pending', int(time.time()), uid or None, sid, rz))
+                       (sym, s['side'], s['entry'], s['sl'], s['tp'], rp, s['strategy'], s['score'], 'pending', int(time.time()), uid or None, sid, rz))
             lag.created(sib, m15[-1]['t'], uid)
-        print('multi-entry', sym, s['side'], n, 'entries sharing', base, 'percent')
+        print('multi-entry', sym, s['side'], n, 'entries at', rp, 'percent each')
         if not groupcap.mark(sid, uid, n): automode.mark(sid, uid, n)          # the person's own group target wins; else the Auto mode USD target (Section 5)
     botstate.note(uid, sym, 'signal')
     learn.log(uid, 'signal', s['strategy'], sym, s['side'], data={'score': s['score'], 'adx': s['adx'], 'entry': s['entry']})
-    if not uid: assist.announce(sid)          # phone-mode people get the signal with their own lot size
+    if not uid: assist.announce(sid); wa.announce(sid)          # phone-mode people get the signal with their own lot size; PM3: so do the WhatsApp groups that are switched on
 
 def _burst_scan(sym, uid=''):
     """Burst mode: after the quiet minutes, take a quick chance. One strategy is enough (min_conf 1); the ADX regime filter, the stop-distance check,
     the news lock, currency exposure and every loss limit still apply. 5-minute candles when the EA sends them, else 15-minute."""
     if not burst.get(uid)['on']: return
-    if automode.on(): burst_look.note(uid, 'Auto mode is ON, so burst is paused. Switch Auto mode off to let burst trade.'); return          # BX1
+    if automode.on() and not burst.plan_active(uid): burst_look.note(uid, 'Auto mode is ON, so burst is paused. Switch Auto mode off to let burst trade.'); return          # BX1
     k = (uid, sym, 'burst')
     if time.time() - _last_scan.get(k, 0) < 20: return
     _last_scan[k] = time.time()
     ok, why = burst.look(uid)
-    if not ok or (risk.crypto_open() and risk.weekend_skip(sym)): return
-    if risk.weekday_skip(sym): return          # B1: Bitcoin weekends-only mode
+    if not ok or (risk.crypto_open(uid) and risk.weekend_skip(sym)): return
+    if risk.weekday_skip(sym, uid=uid): return          # B1: Bitcoin weekends-only mode
     m5 = bars.get(sym, 'M5', uid)
     if m5 and len(m5) < 120 and len(bars.get(sym, 'M15', uid)) >= 120: m5 = []          # BT11: too few 5-minute candles for the strategies (a fresh EA start or restart), the 15-minute ones have enough
     tf, hi = ('M5', 'M15') if m5 else ('M15', 'H1')
@@ -218,7 +230,7 @@ def _burst_scan(sym, uid=''):
     burst_look.note(uid, '%s: opened a %s burst of %d %s entries%s.' % (sym, pl['kind'], pl['n'], s['side'], ' (no strategy setup, momentum only)' if s.get('free') else ''))          # BT5
     botstate.note(uid, sym, 'signal')
     learn.log(uid, 'signal', s['strategy'], sym, s['side'], data={'score': s['score'], 'adx': s['adx'], 'entry': s['entry'], 'burst': pl['kind'], 'n': pl['n']})
-    if not uid: assist.announce(ids[0])
+    if not uid: assist.announce(ids[0]); wa.announce(ids[0])          # PM3
 
 @app.post('/api/ea/sync')
 def ea_sync():
@@ -228,9 +240,10 @@ def ea_sync():
     sy = presets.clean_sym(a.get('sym'))          # S3: optional min-lot facts from a newer EA
     if who:
         if not _paid(who): return jsonify(signal=None, bot=False, expired=True, symbols=st.get('symbols'))          # plan ended: nothing is stored or traded
-        a = {k: a[k] for k in ('balance', 'equity', 'open', 'demo', 'allow_live', 'login') if k in a}                   # only the fields we know
+        a = {k: a[k] for k in ('balance', 'equity', 'open', 'demo', 'allow_live', 'login', 'ver') if k in a}                   # only the fields we know
         ok = {x.strip() for x in (st.get('symbols') or '').split(',') if x.strip()}
-        bz = {s: v for s, v in list(bz.items())[:12] if s in ok}                                                        # only the owner's symbol list
+        ok |= set(mt5_markets.get(who)); bz = {s: v for s, v in list(bz.items())[:12] if s in ok or s.upper() in ok}          # MK3: a market the person ticked is accepted too                                                        # only the owner's symbol list
+    if 'ver' in a and not re.fullmatch(r'\d{1,2}\.\d{1,3}', str(a.get('ver'))): a.pop('ver')          # EA1: only a plain version number is kept
     a.pop('sym', None)
     if sy: a['sym'] = sy          # S3: only checked numbers are kept; an old EA sends none and nothing changes
     st.set_acct(a, who)
@@ -244,22 +257,24 @@ def ea_sync():
             except (TypeError, ValueError, IndexError) as e: print('bad bars from EA', sym, tf, e)
     if bz: lag.got(who, 'ea')
     for sym in bz:
+        if not mt5_markets.allowed(who, sym): continue          # PL6: a market this account did not choose gets no new signals (open trades are never touched)
         try: _scan(sym, who)
         except Exception as e: print('scan failed', sym, str(e)[:120])
     now = int(time.time())
     st.x("UPDATE signals SET status='expired' WHERE status IN('pending','sent') AND created<? AND COALESCE(uid,'')=?", (now - 180, who))
-    s = st.q("SELECT id,symbol,side,sl,tp,risk_pct FROM signals WHERE status='pending' AND COALESCE(uid,'')=? ORDER BY id LIMIT 1", (who,), one=True)
+    s = st.q("SELECT id,symbol,side,sl,tp,risk_pct,score FROM signals WHERE status='pending' AND COALESCE(uid,'')=? ORDER BY id LIMIT 1", (who,), one=True)
     if s and who and risk.bot_on(who) and not links.bot_on(who): s = None          # R7: the bot is on only for Deriv, so this signal is for Deriv; the MT5 bridge never sees it (the MT5 bridge itself ignores the bot flag)
     bk = burst.basket(s, who) if s else None          # a burst group goes out ALL AT ONCE as one basket (the old way would send one entry per poll)
     if bk and manual_close.on(who): bk.update(tgt=manual_close.FAR, gb=0, tp=manual_close.far_tp(bk['side'], bk['sl'], bk['tp']))          # MC1: the owner closes the profits
     if bk:
         for i in bk['ids'].split(','): st.x("UPDATE signals SET status='sent' WHERE id=?", (int(i),)); lag.stamp(int(i), 'sent')
+        bk['max_lot'] = burst.strength_cap(who, bk.get('kind') == 'big'); bk['max_lot_soft'] = burst.max_lot_soft(who); bk['tiny_pct'] = burst.tiny_pct(who)          # LC1/LS1: the person's biggest lot (0.06 unless they raised it)
         bk['stake_pct'] = 0.0          # Section 2: a burst basket is many small entries, it never gets a big stake
-        return jsonify(signal=None, basket=bk, bot=links.bot_on(who), symbols=st.get('symbols'), qp=quickprofit.usd_for(who))
+        return jsonify(signal=None, basket=bk, bot=links.bot_on(who), symbols=st.get('symbols'), qp=quickprofit.usd_for(who), ea_latest=eafile.version())
     if s: st.x("UPDATE signals SET status='sent' WHERE id=?", (s['id'],)); lag.stamp(s['id'], 'sent')
     if s and manual_close.on(who): s = dict(s, tp=manual_close.far_tp(s['side'], s['sl'], s['tp']))          # MC1
-    if s: s = dict(s); s['stake_pct'] = stake.pct(s['id']); s['stake_max_risk_pct'] = stake.max_risk()          # Section 2: the EA sizes a strong setup by margin share (0 = normal sizing)
-    return jsonify(signal=s, bot=links.bot_on(who), symbols=st.get('symbols'), qp=quickprofit.usd_for(who))
+    if s: s = dict(s); s['stake_pct'] = stake.pct(s['id']); s['stake_max_risk_pct'] = stake.max_risk(); s['lot'] = burst.eff_lot(who); s['max_lot'] = burst.strength_cap(who, burst.is_perfect(s.get('score'))); s['max_lot_soft'] = burst.max_lot_soft(who); s['tiny_pct'] = burst.tiny_pct(who)          # LC1/LS1          # Section 2: the EA sizes a strong setup by margin share (0 = normal sizing)
+    return jsonify(signal=s, bot=links.bot_on(who), symbols=st.get('symbols'), qp=quickprofit.usd_for(who), ea_latest=eafile.version())
 
 @app.post('/api/ea/report')
 def ea_report():
@@ -516,14 +531,78 @@ def brokers_del(u, name):
     return jsonify(brokers=bk.view(u['uid']))
 
 # ---------------- phone mode (assist): signals for people with only a phone ----------------
+# ---- PM3: WhatsApp group delivery. The bridge program (the bot's own WhatsApp number) uses /api/wa/* with the secret key; the owner uses /api/admin/wa* ----
+def _wa_auth():
+    """None when the bridge's key is right, else the error answer."""
+    if not wa.key_set(): return jsonify(error='The server has no usable WA_BRIDGE_KEY yet (it must be at least 16 characters).'), 503
+    if not wa.key_ok(request.headers.get('X-WA-Key', '')): return jsonify(error='bad key'), 401
+    return None
+
+@app.post('/api/wa/groups')
+def wa_groups():
+    """The bridge sends the groups the bot number is in."""
+    bad = _wa_auth()
+    if bad: return bad
+    n = wa.sync_groups(_j().get('groups')); st.put('wa_seen', int(time.time()))
+    return jsonify(ok=True, groups=n)
+
+@app.post('/api/wa/command')
+def wa_command():
+    """The bridge forwards a group message typed by the bot number itself: only the exact words .start signals / .stop signals count."""
+    bad = _wa_auth()
+    if bad: return bad
+    j = _j(); cmd = wa.CMDS.get(str(j.get('text') or '').strip().lower())
+    if j.get('from_me') is not True or not cmd: return jsonify(ok=False, reply='')
+    ok, reply = wa.command(j.get('jid'), cmd)
+    return jsonify(ok=ok, reply=reply)
+
+@app.get('/api/wa/outbox')
+def wa_outbox():
+    """The bridge asks for the messages to send (each is handed out once, and offered again if it is not confirmed)."""
+    bad = _wa_auth()
+    if bad: return bad
+    try: lim = int(request.args.get('limit') or 10)
+    except ValueError: lim = 10
+    return jsonify(messages=wa.claim(lim))
+
+@app.post('/api/wa/ack')
+def wa_ack():
+    bad = _wa_auth()
+    if bad: return bad
+    j = _j(); return jsonify(ok=wa.ack(j.get('id'), j.get('ok') is True, j.get('err')))
+
+@app.get('/api/admin/wa')
+@need(admin=True)
+def admin_wa(u):
+    return jsonify(**wa.status())
+
+@app.post('/api/admin/wa')
+@need(admin=True)
+def admin_wa_set(u):
+    """The owner's choices: {on: true/false, sources: both/burst/bot, groups: {jid: true/false}}. Everything is checked before anything is saved."""
+    j = _j()
+    if 'on' in j and not isinstance(j['on'], bool): return jsonify(error='on must be true or false'), 400
+    if 'sources' in j and j['sources'] not in assist.SOURCES: return jsonify(error='sources must be both, burst or bot'), 400
+    if 'groups' in j and not (isinstance(j['groups'], dict) and all(isinstance(v, bool) for v in j['groups'].values())): return jsonify(error='groups must be {group id: true or false}'), 400
+    if 'on' in j: st.put('wa_on', '1' if j['on'] else '0')
+    if 'sources' in j: st.put('wa_sources', j['sources'])
+    if 'groups' in j: wa.set_groups(j['groups'])
+    return jsonify(**wa.status())
+
+@app.post('/api/admin/wa/test')
+@need(admin=True)
+def admin_wa_test(u):
+    ok, why = wa.test(_j().get('jid'))
+    return (jsonify(ok=True, message=why) if ok else (jsonify(error=why), 400))
+
 @app.get('/api/assist')
 @need(verified=True)
 def assist_get(u):
     if u['admin']: return jsonify(admin=True)
     s = assist.get(u['uid']); why = ''
     if not u['active']: why = 'Phone mode needs an active plan.'
-    elif links.bot_on(u['uid']): why = 'Your MT5 bot is on. Stop it first to use phone mode.'
-    out = {**s, 'active': u['active'], 'why': why}
+    elif assist.other_bots(u['uid']): why = 'Your %s bot is on. Stop it first to use phone mode.' % assist.other_bots(u['uid'])[0]          # PM1: MT5, Deriv or Binance
+    out = {**s, 'active': u['active'], 'why': why, 'sources': assist.sources()}          # PM2: the owner's choice, so the card can say it
     if u['active'] and s['on']: out.update(feed=assist.feed(u['uid']), stats=assist.stats(u['uid']), running=assist.running(u['uid']))
     return jsonify(out)
 
@@ -570,7 +649,7 @@ def admin_pass():
 def admin_set(u):
     j = _j()
     for k, lo, hi in (('risk_pct', 0.1, 2.0), ('rr', 1.0, 4.0), ('max_stop_atr', 0.8, 5.0), ('auto_positions', 1, 5), ('stake_very_pct', 0, 50), ('stake_strong_pct', 0, 50), ('stake_max_risk_pct', 0.5, 25),
-                     ('max_open', 1, 10), ('max_daily_loss_pct', 0.5, 20), ('max_weekly_loss_pct', 1, 40), ('max_losing_streak', 0, 20), ('streak_cooldown_h', 0, 72),
+                     ('max_open', 1, 10), ('max_daily_loss_pct', 0, 20), ('max_weekly_loss_pct', 0, 40), ('max_losing_streak', 0, 20), ('streak_cooldown_h', 0, 72),
                      ('burst_ceiling', 2, 30), ('burst_big_score', 2, 10), ('burst_free_per_hour', 0, 12), ('burst_minute_per_hour', 1, 60), ('min_confluence', 1, 6), ('multi_min_score', 2, 10), ('auto_disable_min_trades', 5, 500),
                      ('auto_markets_max', 0, 10), ('max_trades_day', 0, 100), ('auto_target_usd', 0, 1000), ('practice_trades_needed', 0, 100),
                      ('news_before_min', 0, 240), ('news_after_min', 0, 240), ('cooldown_min', 0, 1440), ('max_ccy_exposure', 0, 10), ('multi_entries', 1, 10), ('regime_min_trades', 5, 500)):          # AU1: the six numbers that had no field, checked before anything is saved
@@ -579,8 +658,9 @@ def admin_set(u):
             try: v = float(j[k])
             except (TypeError, ValueError): return jsonify(error='%s must be a number' % k), 400
             if not lo <= v <= hi: return jsonify(error='%s must be between %g and %g' % (k, lo, hi)), 400
-    for k in ('btc_sunday_bounce', 'btc_short_pullback', 'orb_session', 'screen_on', 'no_open_cap', 'manual_close'):          # BTC 6B switches: 0 or 1 only, checked before anything is saved
+    for k in ('btc_sunday_bounce', 'btc_short_pullback', 'orb_session', 'screen_on', 'chat_on', 'no_open_cap', 'manual_close'):          # BTC 6B switches: 0 or 1 only, checked before anything is saved
         if k in j and str(j[k]) not in ('0', '1'): return jsonify(error='%s must be 0 or 1' % k), 400
+    if 'phone_sources' in j and j['phone_sources'] not in assist.SOURCES: return jsonify(error='phone_sources must be both, burst or bot'), 400          # PM2: checked before anything is saved
     for k, v in j.items():
         if k in st.DEFAULTS and k != 'plans': st.put(k, v)          # plans have their own checked route (/api/admin/plans)
     return jsonify({k: st.get(k) for k in st.DEFAULTS})
@@ -613,6 +693,29 @@ def bridge_api(u):
     if not site.startswith('http'): site = request.host_url.rstrip('/'); site = site.replace('http://', 'https://') if 'localhost' not in site and '127.0.0.1' not in site else site
     return jsonify(bridge.describe(u['uid'], bool(u['admin']), _paid(u['uid']), site))
 
+def _site():
+    site = (os.getenv('BASE_URL') or '').strip().rstrip('/')
+    if not site.startswith('http'): site = request.host_url.rstrip('/'); site = site.replace('http://', 'https://') if 'localhost' not in site and '127.0.0.1' not in site else site
+    return site
+
+def _installed_ver(u):
+    a = st.acct('' if u['admin'] else u['uid']) or {}; v = str(a.get('ver') or '')
+    return v if re.fullmatch(r'\d{1,2}\.\d{1,3}', v) else None
+
+@app.get('/api/ea/info')
+@need(verified=True, active=True)
+def ea_info(u):
+    """EA1: the newest SpaceXBridge version, what changed, the version this person's MT5 reports, and click-by-click steps. Subscribers (and the owner) only."""
+    site = _site(); out = eafile.info(site, _installed_ver(u)); out['steps'] = eafile.steps(site, bool(u['admin'])); out['site'] = site
+    return jsonify(out)
+
+@app.get('/api/ea/code')
+@need(verified=True, active=True)
+def ea_code(u):
+    """EA1: the MQ5 source to paste into MetaEditor (always the newest). Subscribers (and the owner) only. The personal key is never in it."""
+    src = eafile.code(_site()); r = jsonify(version=eafile.version(src), code=src)
+    r.headers['Cache-Control'] = 'no-store'; return r
+
 @app.get('/api/connections')
 @need(verified=True)
 def connections_api(u):
@@ -626,6 +729,8 @@ def connections_api(u):
 def botstate_api(u):
     """Section 4: is the bot running, and if it is not trading, why (plain words, from the real gates)."""
     out = botstate.explain(u['uid'], bool(u['admin']), _paid(u['uid']))
+    try: out['fix'] = botstate.fix_for(out.get('code'), u['uid'])          # SF1
+    except Exception as e: print('fix_for failed', str(e)[:80])
     d = st.q("SELECT 1 FROM broker_links WHERE uid=? AND broker='Deriv'", (u['uid'],), True)
     if d:
         row = next((r for r in bk.view(u['uid']) if r['name'] == 'Deriv'), {})
@@ -645,6 +750,78 @@ def screen_read(u):
     if (request.content_length or 0) > screenread.MAX_BODY: return jsonify(error='That picture is too big. Send one under about 600 KB.'), 413
     j = _j(); code, out = screenread.handle(u['uid'], str(j.get('context') or 'trade'), bool(u['active']), j.get('image'))
     return jsonify(out), code
+
+@app.get('/api/chat/status')
+@need(verified=True)
+def chat_status(u):
+    """CH3: is the chat on, may this person use it, how many messages are left today. Never shows a key."""
+    return jsonify(chatmodel.status(u['uid'], True, bool(u.get('admin'))))          # CH5: the owner also sees the day's totals (numbers only)
+
+@app.post('/api/chat')
+@need(verified=True)
+def chat_send(u):
+    """CH3: the typed conversation in, the answer streamed back as server-sent events ({t} pieces, then {done}). Paid plans only, daily cap, nothing stored but a count."""
+    if (request.content_length or 0) > chatmodel.MAX_BODY_ATT: return jsonify(error='That message is too long.'), 413
+    j = _j()          # CH6: a big body is allowed only when pictures or a PDF come with it
+    if (request.content_length or 0) > chatmodel.MAX_BODY and not (j.get('pdfs') or j.get('images')): return jsonify(error='That message is too long.'), 413
+    code, out = chatmodel.prepare(u['uid'], True, j)
+    if code != 200: return jsonify(error=out), code
+    site = (os.getenv('BASE_URL') or '').strip().rstrip('/')          # CH4: same site address the Connect tab uses
+    return Response(stream_with_context(chatmodel.sse(out, system=chatmodel.system_for(u['uid'], bool(u.get('admin')), _paid(u['uid']), site) + chatextra.system(u['uid'], bool(u.get('admin')), j, out), actor=(None if (j.get('docs') or j.get('pdfs') or j.get('images')) else (u['uid'], bool(u.get('admin')))))), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'})
+
+@app.post('/api/chat/act')
+@need(verified=True)
+def chat_act(u):
+    """CH7: the person taps Confirm (or Cancel) on a card the chat showed. One pending change per person, single use, 10 minutes. Only the short list in backend/chatact.py can ever be applied."""
+    from . import chatact
+    if not chatmodel.on(): return jsonify(error='The chat is switched off right now.'), 503
+    j = _j(); code, out = chatact.confirm(u['uid'], bool(u.get('admin')), j.get('id'), j.get('cancel') is True)
+    return jsonify(out), code
+
+@app.get('/api/chat/strategies')
+@need(verified=True)
+def chat_strats(u):
+    """CH13: this person's saved strategies (their own only; all are OFF and demo only)."""
+    return jsonify(strategies=stratlab.listing(u['uid']))
+
+@app.delete('/api/chat/strategies/<name>')
+@need(verified=True)
+def chat_strat_del(u, name):
+    """CH13: delete one saved strategy of this person. Works even when the chat is switched off."""
+    return jsonify(ok=True, removed=stratlab.delete(u['uid'], name))
+
+@app.get('/api/chat/saved')
+@need(verified=True)
+def chat_saved_list(u):
+    """CH8: this person's saved chats (titles only), newest first. Only their own."""
+    return jsonify(chats=chatsave.listing(u['uid']))
+
+@app.get('/api/chat/saved/<cid>')
+@need(verified=True)
+def chat_saved_get(u, cid):
+    """CH8: one saved chat of this person. Somebody else's chat (or an unknown id) is simply not found."""
+    r = chatsave.get(u['uid'], cid)
+    return (jsonify(r), 200) if r else (jsonify(error='That chat was not found.'), 404)
+
+@app.post('/api/chat/saved')
+@need(verified=True)
+def chat_saved_put(u):
+    """CH8: save or update one chat: {id?, messages:[{role, content}]}. Typed words and answers only (never attachments)."""
+    if (request.content_length or 0) > 300_000: return jsonify(error='That chat is too long to save.'), 413
+    j = _j(); code, out = chatsave.save(u['uid'], j.get('id'), j.get('messages'))
+    return jsonify(out), code
+
+@app.delete('/api/chat/saved/<cid>')
+@need(verified=True)
+def chat_saved_del(u, cid):
+    """CH8: delete one saved chat of this person."""
+    return jsonify(ok=True, removed=chatsave.delete(u['uid'], cid))
+
+@app.delete('/api/chat/saved')
+@need(verified=True)
+def chat_saved_clear(u):
+    """CH8: the Clear button: delete every saved chat of this person. Works even when the chat is switched off."""
+    return jsonify(ok=True, removed=chatsave.clear(u['uid']))
 
 @app.get('/api/course')
 @need(verified=True)
@@ -967,6 +1144,44 @@ def admin_btc_set(u):
         btc_switch.set_on(j['on'], j.get('weekend_only', True))
     return jsonify(btc_switch.status())
 
+@app.get('/api/admin/markets')
+@need(admin=True)
+def admin_markets_get(u): return jsonify(markets.status())
+
+@app.post('/api/admin/markets')
+@need(admin=True)
+def admin_markets_set(u):
+    j = _j()
+    if 'weekend_only' in j and not isinstance(j['weekend_only'], bool): return jsonify(error='weekend_only must be true or false'), 400
+    if 'symbols' in j:
+        try: markets.set_symbols(j['symbols'], j.get('weekend_only'))
+        except ValueError as e: return jsonify(error=str(e)), 400
+    return jsonify(markets.status())
+
+@app.get('/api/admin/weekend')
+@need(admin=True)
+def admin_weekend_get(u): return jsonify(on=risk.weekend_ok(), weekend_now=risk.weekend_shut())
+
+@app.post('/api/admin/weekend')
+@need(admin=True)
+def admin_weekend_set(u):
+    """WK1: Trade on weekends. On = the weekend / Friday-night pause is off for every market. Every other safety rule stays."""
+    j = _j()
+    if not isinstance(j.get('on'), bool): return jsonify(error='on must be true or false'), 400
+    st.put('weekend_trade', '1' if j['on'] else '0')
+    return jsonify(on=risk.weekend_ok(), weekend_now=risk.weekend_shut())
+
+@app.post('/api/trades/recount')
+@need(verified=True)
+def trades_recount(u):
+    """WK1: count the open trades again. Records of trades that no longer exist are marked expired (never deleted); trades with a broker ticket are re-checked with Deriv."""
+    try: r = recount.run(_mine(u), bool(u.get('admin')))
+    except Exception as e: return jsonify(error='Could not recount: ' + str(e)[:80]), 500
+    if r['with_ticket'] and u.get('uid'):
+        try: deriv.kick(u['uid'], _scan, _paid)
+        except Exception as e: print('recount: deriv check not started', str(e)[:80])
+    return jsonify(r)
+
 @app.get('/api/limits')
 @need(verified=True)
 def limits_get(u): return jsonify(limits.view(_mine(u)))
@@ -996,6 +1211,21 @@ def prefs_set(u):
     except ValueError as e: return jsonify(error=str(e)), 400
     learn.log(u['uid'], 'setting', data={'path': request.path, **{k: v for k, v in j.items() if k in ('min_conf', 'entries', 'alone', 'scale')}})
     return jsonify(prefs=out)
+
+@app.get('/api/markets')
+@need(verified=True)
+def mk_get(u): return jsonify(mt5_markets.view('' if u.get('admin') else u['uid']))          # PL6: the owner's own MT5 EA runs under scope ''
+
+@app.post('/api/markets')
+@need(verified=True)
+def mk_set(u):
+    j = _j(); sc = '' if u.get('admin') else u['uid']
+    if not isinstance(j, dict): return jsonify(error='Send the choice as an object'), 400
+    try:
+        if isinstance(j.get('markets'), list): mt5_markets.set_list(sc, j['markets'])          # MK3: the ticked list
+        else: mt5_markets.switch(sc, j.get('to', ''), j.get('mode', 'only'))
+    except ValueError as e: return jsonify(error=str(e)), 400
+    return jsonify(mt5_markets.view(sc))
 
 @app.get('/api/burst')
 @need(verified=True)
@@ -1108,6 +1338,20 @@ def gcap_set(u):
     except ValueError as e: return jsonify(error=str(e)), 400
     learn.log(u['uid'], 'setting', data={'path': request.path, **{k: v for k, v in j.items() if k in groupcap.KEYS}})
     return jsonify(groupcap.view(_mine(u)))
+
+@app.get('/api/inbox')          # TB1: the bell at the top of the app
+@need()
+def inbox_get(u): return jsonify(inbox_mod.view(u['uid']))
+
+@app.post('/api/inbox/seen')
+@need()
+def inbox_seen(u):
+    inbox_mod.mark_seen(u['uid']); return jsonify(inbox_mod.view(u['uid']))
+
+@app.post('/api/inbox/clear')
+@need()
+def inbox_clear(u):
+    inbox_mod.clear(u['uid']); return jsonify(inbox_mod.view(u['uid']))
 
 @app.get('/api/quickprofit')          # QP1: take small profits
 @need(verified=True)
@@ -1297,6 +1541,6 @@ except Exception as e: print('deriv loop not started', e)
 try: binance_bot.start(_scan, _paid)          # 5B-2b: Binance testnet bot (every BINANCE_EVERY seconds, default 60)
 except Exception as e: print('binance loop not started', e)
 try:
-    from . import live, market_alerts; market_alerts.register(); risk_alerts.register(); system_alerts.register(); report_alerts.register(); nudge_alerts.register(); alerts.start()
+    from . import live, market_alerts; market_alerts.register(); risk_alerts.register(); system_alerts.register(); __import__('backend.update_alerts', fromlist=['x']).register(); report_alerts.register(); nudge_alerts.register(); alerts.start()
     live.start()
 except Exception as e: print('[live] not started', e)

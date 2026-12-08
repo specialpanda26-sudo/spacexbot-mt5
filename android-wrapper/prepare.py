@@ -13,7 +13,7 @@ def patch_manifest():
     p = MAIN / 'AndroidManifest.xml'
     s = p.read_text(encoding='utf-8')
     add = ''
-    for n in ('INTERNET', 'ACCESS_NETWORK_STATE'):
+    for n in ('INTERNET', 'ACCESS_NETWORK_STATE', 'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS'):          # the last two: without RECORD_AUDIO in the manifest Android never even asks, so the page always hears "blocked"
         if 'android.permission.' + n + '"' not in s:
             add += '    <uses-permission android:name="android.permission.' + n + '" />\n'
     if add:

@@ -15,13 +15,18 @@ The idea, in plain words:
 Settings are saved per person in kv 'burst:<uid>' (uid '' = the owner's own bot). Group facts are kept in kv 'bg:<group id>'.
 Nothing here claims it makes more money. Only a demo run or tools/backtest.py can say that."""
 import json, time
-from . import store as st, links, risk, limits, multi, groupcap, burst_look, burst_live, burst_results, automode, burst_bridge
+from . import store as st, links, risk, limits, multi, groupcap, burst_look, burst_live, burst_results, automode, burst_bridge, openrisk
 
 HI = 30
 AUTO_WHY = 'Auto mode is on, and Auto mode turns burst off'          # BX1: the scanner always stopped here, the card never said so
 DEF = {'on': False, 'idle_min': 5, 'quick_n': 5, 'big_n': 15, 'quick_usd': 0.5, 'big_usd': 1.0, 'giveback': 40, 'stake_usd': 0.5, 'minute': False, 'minute_n': 2, 'loss_usd': 0.0}
 KEYS = tuple(DEF)
 USD_LO, USD_HI = 0.05, 1000.0
+SAFE_MAX_LOT = 0.06          # LS1: the biggest lot any one MT5 trade may have unless the person raises it on their own panel
+SMALLEST_LOT = 0.01          # LS1: what 'Smallest lot' asks for; the bridge lifts it to the broker's own minimum when that is bigger
+LOT_MODES = ('smallest', 'fixed', 'auto', 'plan')
+PLAN_MIN, PLAN_MAX = 10, 1000          # PL1: managed account plan in USD. Lot per entry = plan / 1000 ($10 -> 0.01, $20 -> 0.02 ... $60 -> 0.06), never above SAFE_MAX_LOT
+TIERS = ((30, 0.01), (60, 0.02), (100, 0.03), (200, 0.04), (400, 0.05))          # LS3: balance (USD) below the first number -> that automatic lot ceiling; 400 and above -> SAFE_MAX_LOT
 
 
 def enabled():
@@ -62,19 +67,126 @@ def _clamp(v, lo, hi, d, f=int):
     return max(lo, min(hi, x))
 
 
+def _mode(j):
+    """LS1: how the lot is chosen. A saved mode wins; an older save with a fixed lot stays 'fixed'; nothing saved = 'auto' (sized by risk, then cut to the biggest lot)."""
+    if _clamp(j.get('plan_usd'), 0, PLAN_MAX, 0, int) >= PLAN_MIN: return 'plan'          # PL1: a managed plan always decides the lot
+    m = j.get('lot_mode')
+    if m in LOT_MODES and m != 'plan': return m
+    return 'fixed' if _clamp(j.get('lot'), 0, 100.0, 0.0, float) > 0 else 'auto'
+
+
+def plan_lot(plan):
+    """PL1: lot per entry for a managed plan of `plan` USD: one 0.01 step per $10, rounded DOWN, at least 0.01, no upper cap (PL4). Bad/zero plan -> 0.0 (no plan)."""
+    try: v = float(plan)
+    except (TypeError, ValueError): return 0.0
+    if v != v or v < PLAN_MIN: return 0.0
+    return round(max(SMALLEST_LOT, int(v // 10) * LOT_STEP), 2)          # PL4: no 0.06 cap for a plan
+
+
+def plan_active(uid=''):
+    """PL2: does this account have a managed plan? (burst is then mandatory and Auto mode cannot pause it)"""
+    return _clamp(_raw(uid).get('plan_usd'), 0, PLAN_MAX, 0, int) >= PLAN_MIN
+
+
 def get(uid=''):
     """The person's choices, always valid (a bad saved value falls back to the default)."""
     j = _raw(uid); c = ceiling()
     quick = min(c, _clamp(j.get('quick_n'), 1, c, DEF['quick_n']))
     big = max(quick, min(c, _clamp(j.get('big_n'), 1, c, DEF['big_n'])))
-    return {'on': j.get('on') is True, 'idle_min': _clamp(j.get('idle_min'), 1, 60, DEF['idle_min']), 'quick_n': quick, 'big_n': big,
+    return {'on': j.get('on') is True or plan_active(uid), 'idle_min': _clamp(j.get('idle_min'), 1, 60, DEF['idle_min']), 'quick_n': quick, 'big_n': big,
             'quick_usd': round(_clamp(j.get('quick_usd'), USD_LO, USD_HI, DEF['quick_usd'], float), 2),
             'big_usd': round(_clamp(j.get('big_usd'), USD_LO, USD_HI, DEF['big_usd'], float), 2),
             'giveback': _clamp(j.get('giveback'), 0, 90, DEF['giveback']),
             'stake_usd': round(_clamp(j.get('stake_usd'), 0, USD_HI, DEF['stake_usd'], float), 2),
-            'loss_usd': round(_clamp(j.get('loss_usd'), 0, USD_HI, 0.0, float), 2), 'lot': round(_clamp(j.get('lot'), 0, 100.0, 0.0, float), 2),          # LOT1
+            'loss_usd': round(_clamp(j.get('loss_usd'), 0, USD_HI, 0.0, float), 2), 'lot': round(_clamp(j.get('lot'), 0, 100.0, 0.0, float), 2), 'max_lot': round(_clamp(j.get('max_lot'), 0, 100.0, 0.0, float), 2),          # LOT1
+            'lot_mode': _mode(j),          # LS1: smallest | fixed | auto | plan (PL1)
+            'tiny_pct': round(_clamp(j.get('tiny_pct'), 0, 100, 0.0, float), 1),          # PL5: plan accounts only; 0 = check off
+            'plan_usd': _clamp(j.get('plan_usd'), 0, PLAN_MAX, 0, int),          # PL1: 0 = no managed plan
                       # BT13
             'minute': j.get('minute') is True, 'minute_n': _clamp(j.get('minute_n'), 2, c, DEF['minute_n'])}          # BT7
+
+
+def tier_cap(balance):
+    """LS3: the automatic lot ceiling for an account of this size (USD). Small accounts get small lots. Unknown balance = no extra limit (SAFE_MAX_LOT)."""
+    try: b = float(balance)
+    except (TypeError, ValueError): return SAFE_MAX_LOT
+    if b != b or b <= 0: return SAFE_MAX_LOT
+    for lim, cap in TIERS:
+        if b < lim: return cap
+    return SAFE_MAX_LOT
+
+
+def top_lot(uid=''):
+    """LS3: the biggest lot the person allows: the number they typed, or SAFE_MAX_LOT (0.06). A fixed lot may go up to this."""
+    m = get(uid)['max_lot']
+    return m if m > 0 else SAFE_MAX_LOT
+
+
+def eff_max_lot(uid=''):
+    """LS1/LS3: the biggest lot for any one MT5 trade, as sent to the bridge. A number the person typed, or a fixed/smallest choice, is used as it is
+    (top_lot). Automatic mode with no typed number also follows the account size (tier_cap): $20 -> 0.01 ... $400+ -> 0.06."""
+    g = get(uid); top = top_lot(uid)
+    if g['lot_mode'] == 'plan': return plan_lot(g['plan_usd'])          # PL1: the plan IS the ceiling, whatever the account balance is
+    if g['max_lot'] > 0 or g['lot_mode'] != 'auto': return top
+    return min(top, tier_cap(_balance(uid)))
+
+
+# LS4-start
+LOT_STEP = 0.01
+
+
+def is_perfect(score):
+    """LS4: a perfect setup = at least burst_big_score strategies agree (the same bar as a BIG burst)."""
+    try: return int(score or 0) >= big_score()
+    except (TypeError, ValueError): return False
+
+
+def strength_cap(uid='', perfect=False):
+    """LS4: the biggest lot for ONE trade given how strong the setup is. Normal setup = eff_max_lot (the base). Perfect setup in automatic mode
+    with no typed biggest lot = one step (0.01) above the base, never above top_lot. Smallest, Fixed and a typed biggest lot are never raised."""
+    g = get(uid); base = eff_max_lot(uid)
+    if not perfect or g['lot_mode'] != 'auto' or g['max_lot'] > 0: return base
+    return min(top_lot(uid), round(base + LOT_STEP, 2))
+# LS4-end
+
+# LS5-start
+def tiny_pct(uid=''):
+    """LS5: refuse a trade when even the broker's smallest lot would lose more than this percent of the balance at the stop. 0 = check off. Default 10.
+    PL5: an account with a managed plan uses its own number instead (default 0 = off)."""
+    if plan_active(uid): return float(get(uid)['tiny_pct'])
+    try: v = float(st.get('tiny_risk_pct'))
+    except (TypeError, ValueError): return 10.0
+    return 10.0 if v != v else max(0.0, min(100.0, v))
+# LS5-end
+
+
+def lot_now(uid=''):
+    """LS3: words for the panel about the lot that is really used now."""
+    g = get(uid); bal = _balance(uid); top = top_lot(uid); eff = eff_max_lot(uid)
+    if g['lot_mode'] == 'plan': msg = 'Managed $%d plan: every entry uses %g lot (one 0.01 for each $10 of plan). Your account balance does not change this.' % (g['plan_usd'], eff)          # PL1
+    elif g['lot_mode'] == 'smallest': msg = 'Every MT5 trade uses the smallest lot (0.01, or your broker minimum if that is bigger).'
+    elif g['lot_mode'] == 'fixed': msg = 'Every MT5 trade uses your fixed lot, %g (never above %g).' % (eff_lot(uid), top)
+    elif g['max_lot'] > 0: msg = 'Automatic: sized by risk, never above your biggest lot, %g.' % top
+    elif bal > 0 and eff < top - 1e-12: msg = 'Automatic: sized by risk, never above %g. Your balance is $%.2f, so this smaller ceiling is used. It grows with the balance (%g from $%g).' % (eff, bal, SAFE_MAX_LOT, TIERS[-1][0])
+    else: msg = 'Automatic: sized by risk, never above %g.' % eff
+    return {'ceiling': eff, 'tier': tier_cap(bal), 'balance': round(bal, 2), 'message': msg}
+
+
+def max_lot_soft(uid=''):
+    """LS1: 1 when the biggest lot is only the safe default (the person set none). The bridge then never refuses a trade just because the broker's own
+    minimum lot is above 0.06: it uses that minimum. A number the person typed is never softened (0 = not soft)."""
+    if plan_active(uid): return 0          # PL3: a managed plan is strict: never lift the lot to a bigger broker minimum, refuse the trade
+    return 1 if get(uid)['max_lot'] <= 0 else 0
+
+
+def eff_lot(uid=''):
+    """LS1: the lot the bridge must use for each entry. 0 = size by risk (the bridge then cuts it to the biggest lot).
+    Smallest -> 0.01 (lifted to the broker minimum by the bridge). Fixed -> the person's number, never above the biggest lot."""
+    g = get(uid)
+    if g['lot_mode'] == 'plan': return plan_lot(g['plan_usd'])          # PL1
+    if g['lot_mode'] == 'smallest': return SMALLEST_LOT
+    if g['lot_mode'] == 'fixed' and g['lot'] > 0: return min(g['lot'], top_lot(uid))
+    return 0.0
 
 
 def _whole(v, lo, hi, name):
@@ -123,8 +235,36 @@ def save(uid, d):
     if 'lot' in d:          # LOT1: lots for each burst entry on MT5 (0 = automatic)
         try: tv = float('nan') if isinstance(d['lot'], bool) else float(d['lot'])
         except (TypeError, ValueError): tv = float('nan')
-        if tv != tv or not (tv == 0 or 0.01 <= tv <= 100): raise ValueError('Lot per entry must be 0 (automatic) or from 0.01 to 100')
+        if tv != tv or not (tv == 0 or 0.01 <= tv <= 100): raise ValueError('Lot per entry must be from 0.01 to 100')
         new['lot'] = round(tv, 2)
+    if 'max_lot' in d:          # LC1: the biggest lot any one MT5 trade may have (0 = no cap)
+        try: mv = float('nan') if isinstance(d['max_lot'], bool) else float(d['max_lot'])
+        except (TypeError, ValueError): mv = float('nan')
+        if mv != mv or not (mv == 0 or 0.01 <= mv <= 100): raise ValueError('Biggest lot must be from 0.01 to 100 (empty or 0 = the safe default, %g)' % SAFE_MAX_LOT)
+        new['max_lot'] = round(mv, 2)
+    if 'lot' in d and 'lot_mode' not in d: new['lot_mode'] = 'fixed' if new.get('lot', 0) > 0 else 'auto'          # LS1: older callers send only the lot (0 = automatic)
+    if 'tiny_pct' in d:          # PL5
+        try: tp5 = float('nan') if isinstance(d['tiny_pct'], bool) else float(d['tiny_pct'])
+        except (TypeError, ValueError): tp5 = float('nan')
+        if tp5 != tp5 or not (0 <= tp5 <= 100): raise ValueError('Tiny-account check must be from 0 (off) to 100 percent')
+        new['tiny_pct'] = round(tp5, 1)
+    if 'plan_usd' in d:          # PL1: 0 = no plan, else a whole number of USD from PLAN_MIN to PLAN_MAX
+        pv = d['plan_usd']
+        if not (isinstance(pv, bool) or not isinstance(pv, (int, float, str))) and str(pv).strip() in ('', '0'): pv = 0
+        if pv != 0: pv = _whole(pv, PLAN_MIN, PLAN_MAX, 'Managed plan (USD)')
+        new['plan_usd'] = pv
+        if pv >= PLAN_MIN: new['lot_mode'] = 'plan'
+        elif cur.get('lot_mode') == 'plan' or _mode(cur) == 'plan': new['lot_mode'] = 'auto'
+    if 'lot_mode' in d and not (new.get('plan_usd', cur.get('plan_usd', 0)) or 0) >= PLAN_MIN:          # LS1 (ignored while a plan is active: the plan decides)
+        if d['lot_mode'] not in LOT_MODES: raise ValueError('Lot mode must be smallest, fixed or auto')
+        new['lot_mode'] = d['lot_mode']
+    if d.get('on') is False and (_clamp(new.get('plan_usd', cur.get('plan_usd')), 0, PLAN_MAX, 0, int) >= PLAN_MIN): raise ValueError('Burst must stay on while a managed plan is active. Set the plan to 0 first to turn burst off.')          # PL2
+    chk = dict(cur); chk.update(new)          # LS1: a fixed lot above the biggest lot would be silently cut, so say so instead
+    mode = _mode(chk); big = _clamp(chk.get('max_lot'), 0, 100.0, 0.0, float); big = big if big > 0 else SAFE_MAX_LOT
+    if mode == 'fixed':
+        fl = _clamp(chk.get('lot'), 0, 100.0, 0.0, float)
+        if fl <= 0: raise ValueError('Fixed lot needs a lot size from 0.01, for example 0.02')
+        if fl > big + 1e-9: raise ValueError('Lot per entry (%g) is above your biggest lot (%g). Raise the biggest lot first, or choose a smaller lot.' % (fl, big))
     cur.update(new)
     st.put('burst:' + (uid or ''), json.dumps(cur))
     return get(uid)
@@ -168,7 +308,7 @@ def due(uid='', now=None):
     now = now or time.time(); p = get(uid)
     if not enabled(): return False, 'burst mode is switched off by the owner'
     if not p['on']: return False, 'burst mode is off'
-    if automode.on(): return False, AUTO_WHY          # BX1
+    if automode.on() and not plan_active(uid): return False, AUTO_WHY          # BX1 (PL2: a managed plan wins over Auto mode)
     ok, why = risk.global_gate(now, uid=uid, burst=True)
     if not ok: return False, why
     mm = p.get('minute') is True          # BT7: trade every minute: a new group every minute, even while the last one is still open
@@ -194,6 +334,7 @@ def plan(uid, score, now=None, n=None):
     if mt > 0:
         used = st.q("SELECT COUNT(*) n FROM signals WHERE created>=? AND status IN('pending','sent','open','closed') AND COALESCE(uid,'')=?", (st.day_start(), uid or ''), True)['n']
         room = min(room, mt - used)
+    if not openrisk.total_fits(uid, links.risk(uid) if uid else st.fget('risk_pct')): return None, 'open stop-loss ceiling reached'          # Section 2
     n = min(want, room)
     if n < 2: return None, 'not enough room for a burst (%d free)' % max(0, room)
     if p['loss_usd'] > 0 and _balance(uid) <= 0: return None, 'the account balance is not known yet, so the loss limit of %g USD cannot be set' % p['loss_usd']          # BT13
@@ -204,14 +345,14 @@ def create(uid, sym, s, pl, reason='', now=None):
     """Write the group: pl['n'] pending signals with the same side, stop and target, sharing the normal risk of one trade.
     s = the setup dict from brain.evaluate (side, entry, sl, tp, strategy, score). Returns the list of new signal ids (the first is the group id)."""
     now = int(now or time.time()); n = int(pl['n']); uid = uid or ''
-    base = links.risk(uid) if uid else st.fget('risk_pct'); rp = multi.share(base, n)
+    base = links.risk(uid) if uid else st.fget('risk_pct'); rp = multi.share(openrisk.eff_base(uid, base), n)          # Section 2: a managed size risks a share of its size, not of the balance
     sql = 'INSERT INTO signals(symbol,side,entry,sl,tp,risk_pct,strategy,score,status,created,uid,grp,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)'
     first = st.x(sql, (sym, s['side'], s['entry'], s['sl'], s['tp'], rp, s['strategy'], s['score'], 'pending', now, uid or None, None, reason))
     st.x('UPDATE signals SET grp=? WHERE id=?', (first, first))
     ids = [first]
     for _ in range(n - 1):
         ids.append(st.x(sql, (sym, s['side'], s['entry'], s['sl'], s['tp'], rp, s['strategy'], s['score'], 'pending', now, uid or None, first, reason)))
-    gm = {'k': pl['kind'], 'n': n, 'each': pl['each'], 'gb': pl['giveback'], 't': now, 'stake': pl.get('stake', 0), 'lot': get(uid)['lot']}
+    gm = {'k': pl['kind'], 'n': n, 'each': pl['each'], 'gb': pl['giveback'], 't': now, 'stake': pl.get('stake', 0), 'lot': eff_lot(uid)}
     gr = groupcap.rules(uid, n)          # the person's group target / loss limit, when they switched it on
     if gr: gm.update(tgt=gr['tgt'], loss=gr['loss'])
     if not gr: gm['dtgt'] = round(float(pl['each']) * n, 2)          # BT2: the Deriv engine closes the group when the entries together reach entries x target each
@@ -269,9 +410,10 @@ def minlot(uid=''):
             r = indicators.atr(b)[-1]
             if not r > 0: continue
             one = f['vol_min'] * (r * wide / f['tick_size']) * f['tick_value']
-            if p['lot'] > 0:
-                lot = max(p['lot'], f['vol_min']); each = one * lot / f['vol_min']
-                lines.append('%s: %g lot each risks up to about $%.2f per entry, $%.2f for %d entries.%s' % (name, lot, each, each * n, n, ' (Your lot is under the broker minimum, so %g is used.)' % f['vol_min'] if p['lot'] < f['vol_min'] - 1e-12 else ''))
+            el = eff_lot(uid)          # LS1
+            if el > 0:
+                lot = max(el, f['vol_min']); each = one * lot / f['vol_min']
+                lines.append('%s: %g lot each risks up to about $%.2f per entry, $%.2f for %d entries.%s' % (name, lot, each, each * n, n, ' (Your lot is under the broker minimum, so %g is used.)' % f['vol_min'] if el < f['vol_min'] - 1e-12 else ''))
             elif one * n > total:
                 fit = int(total // one) if one > 0 else n
                 lines.append('%s: the smallest lot (%g) risks up to about $%.2f each, but your risk of $%.2f is shared by %d entries, so only %d would open. Raise Risk %%, or set Lot per entry, or use fewer entries.' % (name, f['vol_min'], one, total, n, max(fit, 0)))
@@ -282,7 +424,7 @@ def minlot(uid=''):
 
 
 def view(uid='', now=None):
-    return {'minlot': minlot(uid), 'settings': get(uid), 'enabled': enabled(), 'ceiling': ceiling(), 'big_score': big_score(), 'now': explain(uid, now), 'look': burst_look.last(uid, now), 'group': burst_live.group(uid, now), 'results': burst_results.line(uid, now)}
+    return {'minlot': minlot(uid), 'lot_now': lot_now(uid), 'settings': get(uid), 'enabled': enabled(), 'ceiling': ceiling(), 'big_score': big_score(), 'now': explain(uid, now), 'look': burst_look.last(uid, now), 'group': burst_live.group(uid, now), 'results': burst_results.line(uid, now)}
 
 
 def fixed_size(entry, sl, tp, bal, stake, mult):

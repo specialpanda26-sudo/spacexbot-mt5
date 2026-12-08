@@ -82,8 +82,8 @@ T('route: a wrong type is refused and changes nothing', C.post('/api/admin/btc',
 r = C.post('/api/admin/btc', json={'on': False}, headers=AH).get_json()
 T('route: POST off removes it', r['on'] is False and 'BTCUSD' not in lst())
 # wiring in the real files
-T('app.py: the normal scan rests Bitcoin on weekdays (once)', APP.count('if ok and risk.weekday_skip(sym): return') == 1)
-T('app.py: the burst scan rests it too (once)', APP.count('    if risk.weekday_skip(sym): return') == 1)
+T('app.py: the normal scan rests Bitcoin on weekdays (once)', APP.count('if ok and risk.weekday_skip(sym, uid=uid): return') == 1)
+T('app.py: the burst scan rests it too (once)', APP.count('    if risk.weekday_skip(sym, uid=uid): return') == 1)
 T('app.py: the route exists (GET and POST)', "@app.get('/api/admin/btc')" in APP and "@app.post('/api/admin/btc')" in APP and 'from . import btc_switch' in APP)
 T('risk.py: weekday_skip exists and reads btc_mode', 'def weekday_skip(' in RSK and "st.get('btc_mode') == 'weekend'" in RSK)
 T('index.html: the admin card, its four controls and the script block exist once', all(HTML.count(x) == 1 for x in ('id="btOn"', 'id="btOff"', 'id="btWk"', 'id="btMsg"', '/*B1-start*/', '/*B1-end*/')))

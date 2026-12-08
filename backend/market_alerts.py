@@ -67,7 +67,7 @@ def move_job(now=None):
 def closed_job(now=None):
     """24 the weekend rule has started (Friday 20:00 UTC). Not sent while a crypto market keeps the bot looking."""
     now = now or time.time(); d = dt.datetime.utcfromtimestamp(now)
-    if d.weekday() == 4 and 20 <= d.hour < 20 + CLOSED_WINDOW_H and risk.weekend_shut(now) and not risk.crypto_open():
+    if d.weekday() == 4 and 20 <= d.hour < 20 + CLOSED_WINDOW_H and risk.weekend_shut(now) and not risk.crypto_open() and not risk.weekend_ok():
         _fire(24, 'c24-%s' % d.date().isoformat(), now)
 
 def register():

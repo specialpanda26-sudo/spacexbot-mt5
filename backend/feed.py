@@ -15,7 +15,7 @@ from . import store as st, bars, risk
 
 STEP = {'M15': 900, 'H1': 3600}
 _RANGE = {'M15': ('15m', '10d'), 'H1': ('60m', '60d')}
-DEFAULT_MAP = 'XAUUSD:GC=F,EURUSD:EURUSD=X,GBPUSD:GBPUSD=X,USDJPY:USDJPY=X,BTCUSD:BTC-USD'   # Yahoo names; BTC-USD is the 24/7 crypto price (a few dollars off a broker's BTCUSD)
+DEFAULT_MAP = 'XAUUSD:GC=F,EURUSD:EURUSD=X,GBPUSD:GBPUSD=X,USDJPY:USDJPY=X,BTCUSD:BTC-USD,ETHUSD:ETH-USD,LTCUSD:LTC-USD,XRPUSD:XRP-USD,SOLUSD:SOL-USD,BNBUSD:BNB-USD,DOGEUSD:DOGE-USD,ADAUSD:ADA-USD,BCHUSD:BCH-USD'   # Yahoo names; BTC-USD is the 24/7 crypto price (a few dollars off a broker's BTCUSD)
 H1_EVERY = 600                                   # the hour chart changes slowly: fetch it every 10 minutes only
 EA_LIVE = 120                                    # an EA that reported this recently owns the candle store
 URL = 'https://query1.finance.yahoo.com/v8/finance/chart/%s'
@@ -25,11 +25,15 @@ class FeedError(Exception): pass
 
 def parse_map(s=None):
     """'XAUUSD:GC=F,EURUSD:EURUSD=X' -> {'XAUUSD': 'GC=F', ...}. Junk entries are ignored."""
-    s = os.getenv('FEED_MAP', DEFAULT_MAP) if s is None else s; out = {}
+    explicit = s is not None; s = os.getenv('FEED_MAP', DEFAULT_MAP) if s is None else s; out = {}
     for part in str(s).split(','):
         if ':' not in part: continue
         a, b = part.split(':', 1); a, b = a.strip().upper(), b.strip()
         if a and b: out[a] = b
+    # MK1: a Render FEED_MAP written before the markets picker must not hide the crypto prices (not when a string is passed in)
+    for part in ([] if explicit else DEFAULT_MAP.split(',')):
+        a, b = part.split(':', 1)
+        if risk.is_crypto(a): out.setdefault(a, b)
     return out
 
 def parse_yahoo(js, tf, now=None):
