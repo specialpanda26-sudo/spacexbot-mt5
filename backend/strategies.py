@@ -157,6 +157,16 @@ ALL = [pa_level, pa_bos, pa_candle, pa_pattern, pa_trendline, ma_cross, ma_bounc
 REVERSION = {'bb_reversion', 'star_reversal'}
 TREND = {'pa_level', 'jg_pullback', 'ema_pullback', 'fvg_retrace', 'macd_cross', 'heikin_flip', 'psar_flip', 'dual_thrust', 'london_breakout', 'ma_cross', 'ma_bounce', 'psar_e200', 'supertrend_e200', 'gold_scalp', 'gold_scalp_c', 'orb_entry', 'orb_session', 'btc_range', 'btc_pullback_short'}
 
+# OPT-IN extra strategies (backend/quant_strats.py). Nothing is added, and the bot behaves exactly as before, unless the environment
+# variable QUANT_STRATS=1 is set. tools/quantlab.py sets it for itself, so you can test them without touching the live bot.
+import os
+if os.environ.get('QUANT_STRATS') == '1':
+    from .quant_strats import QUANT, QUANT_REVERSION, QUANT_TREND, QUANT_INFO
+    ALL.extend(QUANT); REVERSION |= QUANT_REVERSION; TREND |= QUANT_TREND
+    try:
+        from . import strategy_info; strategy_info.INFO.update(QUANT_INFO)
+    except Exception as e: print("quant strategy names not loaded:", e)
+
 try:
     from . import taught; taught.load(ALL, REVERSION, TREND)
 except Exception as e: print('taught strategies not loaded:', e)
